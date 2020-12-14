@@ -15,24 +15,48 @@
  *  limitations under the License.
  *
  ******************************************************************************/
+/******************************************************************************
+ *
+ *  The original Work has been changed by NXP Semiconductors.
+ *
+ *  Copyright (C) 2015-2020 NXP Semiconductors
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ ******************************************************************************/
+#include "NfcAdaptation.h"
 #include <android-base/stringprintf.h>
+#include <android/hardware/nfc/1.0/types.h>
 #include <android/hardware/nfc/1.1/INfc.h>
 #include <android/hardware/nfc/1.2/INfc.h>
+#include <vendor/nxp/nxpnfclegacy/1.0/INxpNfcLegacy.h>
+#include <vendor/nxp/nxpnfclegacy/1.0/types.h>
 #include <base/command_line.h>
 #include <base/logging.h>
 #include <cutils/properties.h>
+#if (NXP_EXTNS == TRUE)
+#include <hidl/LegacySupport.h>
+#endif
 #include <hwbinder/ProcessState.h>
-
-#include "NfcAdaptation.h"
+#include <vector>
+#include <cstdlib>
 #include "debug_nfcsnoop.h"
 #include "nfa_api.h"
 #include "nfa_rw_api.h"
 #include "nfc_config.h"
 #include "nfc_int.h"
+#include "nfc_target.h"
 
-using ::android::wp;
-using ::android::hardware::hidl_death_recipient;
-using ::android::hidl::base::V1_0::IBase;
 
 using android::OK;
 using android::sp;
@@ -50,6 +74,14 @@ using NfcVendorConfigV1_1 = android::hardware::nfc::V1_1::NfcConfig;
 using NfcVendorConfigV1_2 = android::hardware::nfc::V1_2::NfcConfig;
 using android::hardware::nfc::V1_1::INfcClientCallback;
 using android::hardware::hidl_vec;
+#if (NXP_EXTNS == TRUE)
+using android::hardware::configureRpcThreadpool;
+using vendor::nxp::nxpnfc::V2_0::INxpNfc;
+using vendor::nxp::nxpnfclegacy::V1_0::NxpNfcHalConfig;
+#endif
+using ::android::hardware::hidl_death_recipient;
+using ::android::wp;
+using ::android::hidl::base::V1_0::IBase;
 
 extern bool nfc_debug_enabled;
 
@@ -59,14 +91,28 @@ extern void delete_stack_non_volatile_store(bool forceDelete);
 
 NfcAdaptation* NfcAdaptation::mpInstance = nullptr;
 ThreadMutex NfcAdaptation::sLock;
-tHAL_NFC_CBACK* NfcAdaptation::mHalCallback = nullptr;
-tHAL_NFC_DATA_CBACK* NfcAdaptation::mHalDataCallback = nullptr;
-ThreadCondVar NfcAdaptation::mHalOpenCompletedEvent;
-ThreadCondVar NfcAdaptation::mHalCloseCompletedEvent;
+android::Mutex sIoctlMutex;
+#if (NXP_EXTNS == TRUE)
+sp<INxpNfcLegacy> NfcAdaptation::mHalNxpNfcLegacy;
+sp<INxpNfc> NfcAdaptation::mHalNxpNfc;
+#endif
 sp<INfc> NfcAdaptation::mHal;
 sp<INfcV1_1> NfcAdaptation::mHal_1_1;
 sp<INfcV1_2> NfcAdaptation::mHal_1_2;
 INfcClientCallback* NfcAdaptation::mCallback;
+tHAL_NFC_CBACK* NfcAdaptation::mHalCallback = nullptr;
+tHAL_NFC_DATA_CBACK* NfcAdaptation::mHalDataCallback = nullptr;
+ThreadCondVar NfcAdaptation::mHalOpenCompletedEvent;
+
+#if (NXP_EXTNS == TRUE)
+ThreadCondVar NfcAdaptation::mHalCoreResetCompletedEvent;
+ThreadCondVar NfcAdaptation::mHalCoreInitCompletedEvent;
+ThreadCondVar NfcAdaptation::mHalInitCompletedEvent;
+#define SIGNAL_NONE 0
+#define SIGNAL_SIGNALED 1
+static uint8_t isSignaled = SIGNAL_NONE;
+static uint8_t evt_status;
+#endif
 
 bool nfc_debug_enabled = false;
 std::string nfc_storage_path;
@@ -135,23 +181,19 @@ class NfcClientCallback : public INfcClientCallback {
   tHAL_NFC_DATA_CBACK* mDataCallback;
 };
 
-class NfcHalDeathRecipient : public hidl_death_recipient {
+class NfcDeathRecipient : public hidl_death_recipient {
  public:
   android::sp<android::hardware::nfc::V1_0::INfc> mNfcDeathHal;
-  NfcHalDeathRecipient(android::sp<android::hardware::nfc::V1_0::INfc>& mHal) {
+  NfcDeathRecipient(android::sp<android::hardware::nfc::V1_0::INfc> &mHal) {
     mNfcDeathHal = mHal;
   }
 
   virtual void serviceDied(
       uint64_t /* cookie */,
       const wp<::android::hidl::base::V1_0::IBase>& /* who */) {
-    ALOGE(
-        "NfcHalDeathRecipient::serviceDied - Nfc-Hal service died. Killing "
-        "NfcServie");
-    if (mNfcDeathHal) {
-      mNfcDeathHal->unlinkToDeath(this);
-    }
-    mNfcDeathHal = NULL;
+    ALOGE("NfcDeathRecipient::serviceDied - Nfc service died");
+    mNfcDeathHal->unlinkToDeath(this);
+    mNfcDeathHal = nullptr;
     abort();
   }
 };
@@ -166,8 +208,11 @@ class NfcHalDeathRecipient : public hidl_death_recipient {
 **
 *******************************************************************************/
 NfcAdaptation::NfcAdaptation() {
-  mNfcHalDeathRecipient = new NfcHalDeathRecipient(mHal);
+  mNfcHalDeathRecipient = new NfcDeathRecipient(mHal);
   memset(&mHalEntryFuncs, 0, sizeof(mHalEntryFuncs));
+  memset(&mNxpNfcHalConfig, 0, sizeof(NxpNfcHalConfig));
+  memset(&AdapCfgInfo, 0, sizeof(NxpNciCfgInfo));
+  memset(&mNciResp, 0, sizeof(NxpNciExtnResp));
 }
 
 /*******************************************************************************
@@ -198,6 +243,149 @@ NfcAdaptation& NfcAdaptation::GetInstance() {
     mpInstance->InitializeHalDeviceContext();
   }
   return *mpInstance;
+}
+
+void NfcAdaptation::GetNxpConfigs(
+    std::map<std::string, ConfigValue>& configMap) {
+  NxpAdaptationConfig mNxpAdaptationConfig;
+  HalGetNxpConfig(mNxpAdaptationConfig);
+  configMap.emplace(
+      NAME_NXP_ESE_LISTEN_TECH_MASK,
+      ConfigValue(mNxpAdaptationConfig.ese_listen_tech_mask));
+  configMap.emplace(
+      NAME_NXP_DEFAULT_NFCEE_DISC_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.default_nfcee_disc_timeout));
+  configMap.emplace(
+      NAME_NXP_DEFAULT_NFCEE_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.default_nfcee_timeout));
+  configMap.emplace(
+      NAME_NXP_ESE_WIRED_PRT_MASK,
+      ConfigValue(mNxpAdaptationConfig.ese_wired_prt_mask));
+  configMap.emplace(
+      NAME_NXP_UICC_WIRED_PRT_MASK,
+      ConfigValue(mNxpAdaptationConfig.uicc_wired_prt_mask));
+  configMap.emplace(
+      NAME_NXP_WIRED_MODE_RF_FIELD_ENABLE,
+      ConfigValue(mNxpAdaptationConfig.wired_mode_rf_field_enable));
+  configMap.emplace(
+      NAME_AID_BLOCK_ROUTE,
+      ConfigValue(mNxpAdaptationConfig.aid_block_route));
+
+  configMap.emplace(
+      NAME_NXP_ESE_POWER_DH_CONTROL,
+      ConfigValue(mNxpAdaptationConfig.esePowerDhControl));
+  configMap.emplace(NAME_NXP_SWP_RD_TAG_OP_TIMEOUT,
+                    ConfigValue(mNxpAdaptationConfig.tagOpTimeout));
+  configMap.emplace(
+      NAME_NXP_LOADER_SERICE_VERSION,
+      ConfigValue(mNxpAdaptationConfig.loaderServiceVersion));
+  configMap.emplace(
+      NAME_NXP_DEFAULT_NFCEE_DISC_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.defaultNfceeDiscTimeout));
+  configMap.emplace(NAME_NXP_DUAL_UICC_ENABLE,
+                    ConfigValue(mNxpAdaptationConfig.dualUiccEnable));
+  configMap.emplace(
+      NAME_NXP_CE_ROUTE_STRICT_DISABLE,
+      ConfigValue(mNxpAdaptationConfig.ceRouteStrictDisable));
+  configMap.emplace(
+      NAME_OS_DOWNLOAD_TIMEOUT_VALUE,
+      ConfigValue(mNxpAdaptationConfig.osDownloadTimeoutValue));
+  configMap.emplace(
+      NAME_DEFAULT_AID_ROUTE,
+      ConfigValue(mNxpAdaptationConfig.defaultAidRoute));
+  configMap.emplace(
+      NAME_DEFAULT_AID_PWR_STATE,
+      ConfigValue(mNxpAdaptationConfig.defaultAidPwrState));
+  configMap.emplace(
+      NAME_DEFAULT_ISODEP_PWR_STATE,
+      ConfigValue(mNxpAdaptationConfig.defaultRoutePwrState));
+  configMap.emplace(
+      NAME_DEFAULT_OFFHOST_PWR_STATE,
+      ConfigValue(mNxpAdaptationConfig.defaultOffHostPwrState));
+  configMap.emplace(
+      NAME_NXP_JCOPDL_AT_BOOT_ENABLE,
+      ConfigValue(mNxpAdaptationConfig.jcopDlAtBootEnable));
+  configMap.emplace(
+      NAME_NXP_DEFAULT_NFCEE_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.defaultNfceeTimeout));
+  configMap.emplace(NAME_NXP_NFC_CHIP,
+                    ConfigValue(mNxpAdaptationConfig.nxpNfcChip));
+  configMap.emplace(
+      NAME_NXP_CORE_SCRN_OFF_AUTONOMOUS_ENABLE,
+      ConfigValue(mNxpAdaptationConfig.coreScrnOffAutonomousEnable));
+  configMap.emplace(
+      NAME_NXP_P61_JCOP_DEFAULT_INTERFACE,
+      ConfigValue(mNxpAdaptationConfig.p61JcopDefaultInterface));
+  configMap.emplace(NAME_NXP_AGC_DEBUG_ENABLE,
+                    ConfigValue(mNxpAdaptationConfig.agcDebugEnable));
+  configMap.emplace(
+      NAME_DEFAULT_NFCF_PWR_STATE,
+      ConfigValue(mNxpAdaptationConfig.felicaCltPowerState));
+  configMap.emplace(
+      NAME_NXP_HCEF_CMD_RSP_TIMEOUT_VALUE,
+      ConfigValue(mNxpAdaptationConfig.cmdRspTimeoutValue));
+  configMap.emplace(
+      NAME_CHECK_DEFAULT_PROTO_SE_ID,
+      ConfigValue(mNxpAdaptationConfig.checkDefaultProtoSeId));
+  configMap.emplace(
+      NAME_NXP_NFCC_PASSIVE_LISTEN_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.nfccPassiveListenTimeout));
+  configMap.emplace(
+      NAME_NXP_NFCC_STANDBY_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.nfccStandbyTimeout));
+  configMap.emplace(NAME_NXP_WM_MAX_WTX_COUNT,
+                    ConfigValue(mNxpAdaptationConfig.wmMaxWtxCount));
+  configMap.emplace(
+      NAME_NXP_NFCC_RF_FIELD_EVENT_TIMEOUT,
+      ConfigValue(mNxpAdaptationConfig.nfccRfFieldEventTimeout));
+  configMap.emplace(
+      NAME_NXP_ALLOW_WIRED_IN_MIFARE_DESFIRE_CLT,
+      ConfigValue(mNxpAdaptationConfig.allowWiredInMifareDesfireClt));
+  configMap.emplace(
+      NAME_NXP_DWP_INTF_RESET_ENABLE,
+      ConfigValue(mNxpAdaptationConfig.dwpIntfResetEnable));
+  configMap.emplace(
+      NAME_NXPLOG_HAL_LOGLEVEL,
+      ConfigValue(mNxpAdaptationConfig.nxpLogHalLoglevel));
+  configMap.emplace(
+      NAME_NXPLOG_EXTNS_LOGLEVEL,
+      ConfigValue(mNxpAdaptationConfig.nxpLogExtnsLogLevel));
+  configMap.emplace(
+      NAME_NXPLOG_TML_LOGLEVEL,
+      ConfigValue(mNxpAdaptationConfig.nxpLogTmlLogLevel));
+  configMap.emplace(
+      NAME_NXPLOG_FWDNLD_LOGLEVEL,
+      ConfigValue(mNxpAdaptationConfig.nxpLogFwDnldLogLevel));
+  configMap.emplace(
+      NAME_NXPLOG_NCIX_LOGLEVEL,
+      ConfigValue(mNxpAdaptationConfig.nxpLogNcixLogLevel));
+  configMap.emplace(
+      NAME_NXPLOG_NCIR_LOGLEVEL,
+      ConfigValue(mNxpAdaptationConfig.nxpLogNcirLogLevel));
+  configMap.emplace(NAME_NFA_CONFIG_FORMAT,
+                    ConfigValue(mNxpAdaptationConfig.scrCfgFormat));
+  configMap.emplace(NAME_ETSI_READER_ENABLE,
+                    ConfigValue(mNxpAdaptationConfig.etsiReaderEnable));
+  configMap.emplace(NAME_DEFAULT_TECH_ABF_ROUTE,
+                    ConfigValue(mNxpAdaptationConfig.techAbfRoute));
+  configMap.emplace(NAME_DEFAULT_TECH_ABF_PWR_STATE,
+                    ConfigValue(mNxpAdaptationConfig.techAbfPwrState));
+  configMap.emplace(NAME_WTAG_SUPPORT,
+                    ConfigValue(mNxpAdaptationConfig.wTagSupport));
+  configMap.emplace(NAME_DEFAULT_T4TNFCEE_AID_POWER_STATE,
+                    ConfigValue(mNxpAdaptationConfig.t4tNfceePwrState));
+#if (NXP_EXTNS == TRUE)
+  configMap.emplace(NAME_FORCE_ONLY_UICC_LISTEN_TECH,
+                    getVendorNumConfig(NAME_FORCE_ONLY_UICC_LISTEN_TECH));
+#endif
+  if (mNxpAdaptationConfig.scrResetEmvco.len) {
+    std::vector scrResetEmvcoCmd(
+        mNxpAdaptationConfig.scrResetEmvco.cmd,
+        mNxpAdaptationConfig.scrResetEmvco.cmd +
+            mNxpAdaptationConfig.scrResetEmvco.len);
+    configMap.emplace(NAME_NXP_PROP_RESET_EMVCO_CMD,
+                      ConfigValue(scrResetEmvcoCmd));
+  }
 }
 
 void NfcAdaptation::GetVendorConfigs(
@@ -237,12 +425,12 @@ void NfcAdaptation::GetVendorConfigs(
       configMap.emplace(NAME_OFFHOST_ROUTE_ESE,
                         ConfigValue(configValue.offHostRouteEse));
     }
+    configMap.emplace(NAME_DEFAULT_ISODEP_ROUTE,
+                          ConfigValue(configValue.defaultIsoDepRoute));
     configMap.emplace(NAME_DEFAULT_ROUTE,
                       ConfigValue(configValue.v1_1.defaultRoute));
     configMap.emplace(NAME_DEFAULT_NFCF_ROUTE,
                       ConfigValue(configValue.v1_1.defaultOffHostRouteFelica));
-    configMap.emplace(NAME_DEFAULT_ISODEP_ROUTE,
-                      ConfigValue(configValue.defaultIsoDepRoute));
     configMap.emplace(NAME_DEFAULT_SYS_CODE_ROUTE,
                       ConfigValue(configValue.v1_1.defaultSystemCodeRoute));
     configMap.emplace(
@@ -270,6 +458,7 @@ void NfcAdaptation::GetVendorConfigs(
     }
   }
 }
+
 /*******************************************************************************
 **
 ** Function:    NfcAdaptation::Initialize()
@@ -287,7 +476,6 @@ void NfcAdaptation::Initialize() {
 
   // Android already logs thread_id, proc_id, timestamp, so disable those.
   logging::SetLogItems(false, false, false, false);
-
   initializeGlobalDebugEnabledFlag();
 
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: enter", func);
@@ -309,16 +497,15 @@ void NfcAdaptation::Initialize() {
   if (NfcConfig::hasKey(NAME_NFA_MAX_EE_SUPPORTED)) {
     nfa_ee_max_ee_cfg = NfcConfig::getUnsigned(NAME_NFA_MAX_EE_SUPPORTED);
     DLOG_IF(INFO, nfc_debug_enabled)
-        << StringPrintf("%s: Overriding NFA_EE_MAX_EE_SUPPORTED to use %d",
-                        func, nfa_ee_max_ee_cfg);
+         << StringPrintf("%s: Overriding NFA_EE_MAX_EE_SUPPORTED to use %d",
+                         func, nfa_ee_max_ee_cfg);
   }
 
   if (NfcConfig::hasKey(NAME_NFA_POLL_BAIL_OUT_MODE)) {
     nfa_poll_bail_out_mode =
         NfcConfig::getUnsigned(NAME_NFA_POLL_BAIL_OUT_MODE);
-    DLOG_IF(INFO, nfc_debug_enabled)
-        << StringPrintf("%s: Overriding NFA_POLL_BAIL_OUT_MODE to use %d", func,
-                        nfa_poll_bail_out_mode);
+    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: Overriding NFA_POLL_BAIL_OUT_MODE to use %d", func,
+          nfa_poll_bail_out_mode);
   }
 
   if (NfcConfig::hasKey(NAME_NFA_PROPRIETARY_CFG)) {
@@ -342,7 +529,6 @@ void NfcAdaptation::Initialize() {
     if (p_config.size() > 8)
       nfa_proprietary_cfg.pro_discovery_b_prime_listen = p_config[8];
   }
-
   // Configure whitelist of HCI host ID's
   // See specification: ETSI TS 102 622, section 6.1.3.1
   if (NfcConfig::hasKey(NAME_DEVICE_HOST_WHITE_LIST)) {
@@ -351,13 +537,13 @@ void NfcAdaptation::Initialize() {
     nfa_hci_cfg.p_whitelist = &host_whitelist[0];
   }
 
+
   verify_stack_non_volatile_store();
   if (NfcConfig::hasKey(NAME_PRESERVE_STORAGE) &&
       NfcConfig::getUnsigned(NAME_PRESERVE_STORAGE) == 1) {
-    DLOG_IF(INFO, nfc_debug_enabled)
-        << StringPrintf("%s: preserve stack NV store", __func__);
+    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: preserve stack NV store", __func__);
   } else {
-    delete_stack_non_volatile_store(FALSE);
+    delete_stack_non_volatile_store(false);
   }
 
   GKI_init();
@@ -372,30 +558,40 @@ void NfcAdaptation::Initialize() {
   }
 
   debug_nfcsnoop_init();
+  #if (NXP_EXTNS == TRUE)
+  configureRpcThreadpool(2, false);
+  #endif
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: exit", func);
 }
-
+#if (NXP_EXTNS == TRUE)
 /*******************************************************************************
 **
-** Function:    NfcAdaptation::Finalize()
+** Function:    NfcAdaptation::MinInitialize()
 **
-** Description: class finalizer
+** Description: class initializer
 **
 ** Returns:     none
 **
 *******************************************************************************/
-void NfcAdaptation::Finalize() {
-  const char* func = "NfcAdaptation::Finalize";
-  AutoThreadMutex a(sLock);
-
+void NfcAdaptation::MinInitialize() {
+  const char* func = "NfcAdaptation::MinInitialize";
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: enter", func);
-  GKI_shutdown();
+  GKI_init();
+  GKI_enable();
+  GKI_create_task((TASKPTR)NFCA_TASK, BTU_TASK, (int8_t*)"NFCA_TASK", 0, 0,
+                  (pthread_cond_t*)nullptr, nullptr);
+  {
+    AutoThreadMutex guard(mCondVar);
+    GKI_create_task((TASKPTR)Thread, MMI_TASK, (int8_t*)"NFCA_THREAD", 0, 0,
+                    (pthread_cond_t*)nullptr, nullptr);
+    mCondVar.wait();
+  }
 
-  NfcConfig::clear();
-
+  InitializeHalDeviceContext();
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: exit", func);
-  delete this;
 }
+#endif
+
 
 void NfcAdaptation::FactoryReset() {
   if (mHal_1_2 != nullptr) {
@@ -411,6 +607,35 @@ void NfcAdaptation::DeviceShutdown() {
   } else if (mHal_1_1 != nullptr) {
     mHal_1_1->closeForPowerOffCase();
   }
+}
+
+/*******************************************************************************
+**
+** Function:    NfcAdaptation::Finalize()
+**
+** Description: class finalizer
+**
+** Returns:     none
+**
+*******************************************************************************/
+void NfcAdaptation::Finalize() {
+  const char* func = "NfcAdaptation::Finalize";
+  AutoThreadMutex a(sLock);
+  /* Releasing if ioctl mutex is in locked state */
+  if (!sIoctlMutex.tryLock()) {
+      DLOG_IF(INFO, nfc_debug_enabled)
+          << StringPrintf("%s: Ioctl found in locked state", __func__);
+  }
+  sIoctlMutex.unlock();
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: enter", func);
+  GKI_shutdown();
+
+  NfcConfig::clear();
+
+  mCallback = nullptr;
+  memset(&mHalEntryFuncs, 0, sizeof(mHalEntryFuncs));
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: exit", func);
+  delete this;
 }
 
 /*******************************************************************************
@@ -468,8 +693,8 @@ uint32_t NfcAdaptation::Thread(__attribute__((unused)) uint32_t arg) {
   {
     ThreadCondVar CondVar;
     AutoThreadMutex guard(CondVar);
-    GKI_create_task((TASKPTR)nfc_task, NFC_TASK, (int8_t*)"NFC_TASK", nullptr, 0,
-                    (pthread_cond_t*)CondVar, (pthread_mutex_t*)CondVar);
+    GKI_create_task((TASKPTR)nfc_task, NFC_TASK, (int8_t*)"NFC_TASK", nullptr,
+                    0, (pthread_cond_t*)CondVar, (pthread_mutex_t*)CondVar);
     CondVar.wait();
   }
 
@@ -513,21 +738,54 @@ void NfcAdaptation::InitializeHalDeviceContext() {
   mHalEntryFuncs.control_granted = HalControlGranted;
   mHalEntryFuncs.power_cycle = HalPowerCycle;
   mHalEntryFuncs.get_max_ee = HalGetMaxNfcee;
-  LOG(INFO) << StringPrintf("%s: INfc::getService()", func);
-  mHal = mHal_1_1 = mHal_1_2 = INfcV1_2::getService();
+  mHalEntryFuncs.spiDwpSync = HalSpiDwpSync;
+  mHalEntryFuncs.RelForceDwpOnOffWait = HalRelForceDwpOnOffWait;
+  mHalEntryFuncs.HciInitUpdateState = HalHciInitUpdateState;
+  mHalEntryFuncs.setEseState = HalsetEseState;
+  mHalEntryFuncs.getchipType = HalgetchipType;
+  mHalEntryFuncs.setNfcServicePid = HalsetNfcServicePid;
+  mHalEntryFuncs.getEseState = HalgetEseState;
+  mHalEntryFuncs.GetCachedNfccConfig = HalGetCachedNfccConfig;
+  mHalEntryFuncs.nciTransceive = HalNciTransceive;
+
+  LOG(INFO) << StringPrintf("%s: Try INfcV1_1::getService()", func);
+  mHal = mHal_1_1 = mHal_1_2 = INfcV1_2::tryGetService();
   if (mHal_1_2 == nullptr) {
-    mHal = mHal_1_1 = INfcV1_1::getService();
+    mHal = mHal_1_1 = INfcV1_1::tryGetService();
     if (mHal_1_1 == nullptr) {
-      mHal = INfc::getService();
+      LOG(INFO) << StringPrintf("%s: Try INfc::getService()", func);
+      mHal = INfc::tryGetService();
     }
   }
-  LOG_FATAL_IF(mHal == nullptr, "Failed to retrieve the NFC HAL!");
-  LOG(INFO) << StringPrintf("%s: INfc::getService() returned %p (%s)", func,
-                            mHal.get(),
-                            (mHal->isRemote() ? "remote" : "local"));
-  if (mHal) {
-    mHal->linkToDeath(mNfcHalDeathRecipient, 0);
+  //LOG_FATAL_IF(mHal == nullptr, "Failed to retrieve the NFC HAL!");
+  if (mHal == nullptr) {
+    LOG(INFO) << StringPrintf ( "Failed to retrieve the NFC HAL!");
+  }else {
+    LOG(INFO) << StringPrintf("%s: INfc::getService() returned %p (%s)", func, mHal.get(),
+          (mHal->isRemote() ? "remote" : "local"));
   }
+  mHal->linkToDeath(mNfcHalDeathRecipient,0);
+#if (NXP_EXTNS == TRUE)
+  LOG(INFO) << StringPrintf("%s: INxpNfc::getService()", func);
+  mHalNxpNfc = INxpNfc::tryGetService();
+  if(mHalNxpNfc == nullptr) {
+    LOG(INFO) << StringPrintf ( "Failed to retrieve the NXPNFC HAL!");
+  } else {
+    LOG(INFO) << StringPrintf("%s: INxpNfc::getService() returned %p (%s)", func, mHalNxpNfc.get(),
+          (mHalNxpNfc->isRemote() ? "remote" : "local"));
+  }
+
+  LOG(INFO) << StringPrintf("%s: INxpNfcLegacy::getService()", func);
+  mHalNxpNfcLegacy = INxpNfcLegacy::tryGetService();
+  if(mHalNxpNfcLegacy == nullptr) {
+    LOG(INFO) << StringPrintf ( "Failed to retrieve the NXPNFC Legacy HAL!");
+  } else {
+    LOG(INFO) << StringPrintf("%s: INxpNfcLegacy::getService() returned %p (%s)", func, mHalNxpNfcLegacy.get(),
+          (mHalNxpNfcLegacy->isRemote() ? "remote" : "local"));
+  }
+  mHalEntryFuncs.set_transit_config = HalSetTransitConfig;
+#endif
+
 }
 
 /*******************************************************************************
@@ -580,7 +838,6 @@ void NfcAdaptation::HalOpen(tHAL_NFC_CBACK* p_hal_cback,
     mHal->open(mCallback);
   }
 }
-
 /*******************************************************************************
 **
 ** Function:    NfcAdaptation::HalClose
@@ -626,8 +883,7 @@ void NfcAdaptation::HalDeviceContextCallback(nfc_event_t event,
 void NfcAdaptation::HalDeviceContextDataCallback(uint16_t data_len,
                                                  uint8_t* p_data) {
   const char* func = "NfcAdaptation::HalDeviceContextDataCallback";
-  DLOG_IF(INFO, nfc_debug_enabled)
-      << StringPrintf("%s: len=%u", func, data_len);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: len=%u", func, data_len);
   if (mHalDataCallback) mHalDataCallback(data_len, p_data);
 }
 
@@ -649,6 +905,58 @@ void NfcAdaptation::HalWrite(uint16_t data_len, uint8_t* p_data) {
 }
 
 /*******************************************************************************
+ **
+ ** Function         HalSetTransitConfig
+ **
+ ** Description      It shall be called from libnfc-nci to set the value of
+ *given
+ **                  key in HAL context.
+ **
+ ** Parameters       string key, string value
+ **
+ ** Returns          true if successfully saved the value of key, else false
+ *******************************************************************************/
+bool NfcAdaptation::HalSetTransitConfig(char * strval) {
+  bool status = false;
+  if (mHalNxpNfc != NULL) {
+    status = mHalNxpNfc->setNxpTransitConfig(strval);
+  } else {
+    DLOG_IF(INFO, nfc_debug_enabled)
+        << StringPrintf("%s: mHalNxpNfc is NULL", __func__);
+  }
+  return status;
+}
+
+#if (NXP_EXTNS == TRUE)
+/*******************************************************************************
+**
+** Function:    NfcAdaptation::HalGetFwDwnldFlag
+**
+** Description: Get FW Download Flag.
+**
+** Returns:     SUCESS or FAIL.
+**
+*******************************************************************************/
+int NfcAdaptation::HalGetFwDwnldFlag(__attribute__((unused)) uint8_t* fwDnldRequest) {
+  const char* func = "NfcAdaptation::HalGetFwDwnldFlag";
+  int status = NFA_STATUS_FAILED;
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Dummy", func);
+  /*FIXME: Additional IOCTL type can be added for this
+   * Instead of extra function pointer
+   * This is required for a corner case or delayed FW download after SPI session
+   * is completed
+   * This shall be fixed with a better design later*/
+  /*
+  if (mHalDeviceContext)
+  {
+      status = mHalDeviceContext->check_fw_dwnld_flag(mHalDeviceContext,
+  fwDnldRequest);
+  }*/
+  return status;
+}
+#endif
+
+/*******************************************************************************
 **
 ** Function:    NfcAdaptation::HalCoreInitialized
 **
@@ -663,7 +971,6 @@ void NfcAdaptation::HalCoreInitialized(uint16_t data_len,
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s", func);
   hidl_vec<uint8_t> data;
   data.setToExternal(p_core_init_rsp_params, data_len);
-
   mHal->coreInitialized(data);
 }
 
@@ -672,20 +979,31 @@ void NfcAdaptation::HalCoreInitialized(uint16_t data_len,
 ** Function:    NfcAdaptation::HalPrediscover
 **
 ** Description:     Perform any vendor-specific pre-discovery actions (if
-**                  needed) If any actions were performed TRUE will be returned,
+**                  needed) If any actions were performed true will be returned,
 **                  and HAL_PRE_DISCOVER_CPLT_EVT will notify when actions are
 **                  completed.
 **
-** Returns:         TRUE if vendor-specific pre-discovery actions initialized
-**                  FALSE if no vendor-specific pre-discovery actions are
+** Returns:         true if vendor-specific pre-discovery actions initialized
+**                  false if no vendor-specific pre-discovery actions are
 **                  needed.
 **
 *******************************************************************************/
 bool NfcAdaptation::HalPrediscover() {
   const char* func = "NfcAdaptation::HalPrediscover";
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s", func);
-  bool retval = FALSE;
-  mHal->prediscover();
+  bool retval = false;
+  if(mHal != nullptr)
+  {
+      mHal->prediscover();
+  }
+  /*FIXME: Additional IOCTL type can be added for this
+   * Instead of extra function pointer
+   * prediscover in HAL is empty dummy function
+   */
+  /*if (mHalDeviceContext)
+  {
+      retval = mHalDeviceContext->pre_discover (mHalDeviceContext);
+  }*/
   return retval;
 }
 
@@ -735,7 +1053,6 @@ void NfcAdaptation::HalPowerCycle() {
 uint8_t NfcAdaptation::HalGetMaxNfcee() {
   const char* func = "NfcAdaptation::HalPowerCycle";
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s", func);
-
   return nfa_ee_max_ee_cfg;
 }
 
@@ -752,13 +1069,99 @@ bool NfcAdaptation::DownloadFirmware() {
   const char* func = "NfcAdaptation::DownloadFirmware";
   isDownloadFirmwareCompleted = false;
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: enter", func);
+#if (NXP_EXTNS == TRUE)
+  static uint8_t cmd_reset_nci[] = {0x20, 0x00, 0x01, 0x00};
+  static uint8_t cmd_init_nci[] = {0x20, 0x01, 0x00};
+  static uint8_t cmd_init_nci2_0[] = {0x20,0x01,0x02,0x00,0x00};
+  static uint8_t cmd_reset_nci_size = sizeof(cmd_reset_nci) / sizeof(uint8_t);
+  static uint8_t cmd_init_nci_size = sizeof(cmd_init_nci) / sizeof(uint8_t);
+  if(NFA_GetNCIVersion() == NCI_VERSION_2_0)
+  {
+      cmd_init_nci_size = sizeof(cmd_init_nci2_0) / sizeof(uint8_t);
+  }
+  uint8_t p_core_init_rsp_params;
+  evt_status = NFC_STATUS_FAILED;
+#endif
   HalInitialize();
 
   mHalOpenCompletedEvent.lock();
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: try open HAL", func);
   HalOpen(HalDownloadFirmwareCallback, HalDownloadFirmwareDataCallback);
   mHalOpenCompletedEvent.wait();
+  mHalOpenCompletedEvent.unlock();
+#if (NXP_EXTNS == TRUE)
+  /* Send a CORE_RESET and CORE_INIT to the NFCC. This is required because when
+   * calling
+   * HalCoreInitialized, the HAL is going to parse the conf file and send NCI
+   * commands
+   * to the NFCC. Hence CORE-RESET and CORE-INIT have to be sent prior to this.
+   */
+  isSignaled = SIGNAL_NONE;
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: send CORE_RESET", func);
+  HalWrite(cmd_reset_nci_size, cmd_reset_nci);
+  mHalCoreResetCompletedEvent.lock();
+  if (SIGNAL_NONE == isSignaled) {
+    mHalCoreResetCompletedEvent.wait();
+  }
+  isSignaled = SIGNAL_NONE;
+  mHalCoreResetCompletedEvent.unlock();
+  if (evt_status == NFC_STATUS_FAILED) {
+    goto TheEnd;
+  }
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: send CORE_INIT", func);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: send CORE_INIT NCI Version : %d", func, NFA_GetNCIVersion());
+  if(NFA_GetNCIVersion() == NCI_VERSION_2_0)
+    HalWrite(cmd_init_nci_size, cmd_init_nci2_0);
+  else
+    HalWrite(cmd_init_nci_size, cmd_init_nci);
+  mHalCoreInitCompletedEvent.lock();
+  if (SIGNAL_NONE == isSignaled) {
+    mHalCoreInitCompletedEvent.wait();
+  }
+  isSignaled = SIGNAL_NONE;
+  mHalCoreInitCompletedEvent.unlock();
+  if (evt_status == NFC_STATUS_FAILED) {
+    goto TheEnd;
+  }
+      isSignaled = SIGNAL_NONE;
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: send CORE_RESET", func);
+      HalWrite(cmd_reset_nci_size, cmd_reset_nci);
+      mHalCoreResetCompletedEvent.lock();
+      if (SIGNAL_NONE == isSignaled) {
+        mHalCoreResetCompletedEvent.wait();
+      }
+      isSignaled = SIGNAL_NONE;
+      mHalCoreResetCompletedEvent.unlock();
+      if (evt_status == NFC_STATUS_FAILED) {
+        goto TheEnd;
+      }
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: send CORE_INIT", func);
+      if(NFA_GetNCIVersion() == NCI_VERSION_2_0)
+        HalWrite(cmd_init_nci_size, cmd_init_nci2_0);
+      else
+        HalWrite(cmd_init_nci_size, cmd_init_nci);
+      mHalCoreInitCompletedEvent.lock();
+      if (SIGNAL_NONE == isSignaled) {
+        mHalCoreInitCompletedEvent.wait();
+      }
+      isSignaled = SIGNAL_NONE;
+      mHalCoreInitCompletedEvent.unlock();
+      if (evt_status == NFC_STATUS_FAILED) {
+        goto TheEnd;
+      }
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: try init HAL", func);
+      isSignaled = SIGNAL_NONE;
+      mHalInitCompletedEvent.lock();
+      HalCoreInitialized(sizeof(uint8_t), &p_core_init_rsp_params);
+      if (SIGNAL_NONE == isSignaled) {
+        mHalInitCompletedEvent.wait();
+      }
+      isSignaled = SIGNAL_NONE;
+      mHalInitCompletedEvent.unlock();
 
+TheEnd:
+  isSignaled = SIGNAL_NONE;
+#endif
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: try close HAL", func);
   HalClose();
 
@@ -781,19 +1184,28 @@ void NfcAdaptation::HalDownloadFirmwareCallback(nfc_event_t event,
                                                 __attribute__((unused))
                                                 nfc_status_t event_status) {
   const char* func = "NfcAdaptation::HalDownloadFirmwareCallback";
-  DLOG_IF(INFO, nfc_debug_enabled)
-      << StringPrintf("%s: event=0x%X", func, event);
+  (void)(event_status);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: event=0x%X", func, event);
   switch (event) {
     case HAL_NFC_OPEN_CPLT_EVT: {
-      DLOG_IF(INFO, nfc_debug_enabled)
-          << StringPrintf("%s: HAL_NFC_OPEN_CPLT_EVT", func);
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: HAL_NFC_OPEN_CPLT_EVT", func);
       if (event_status == HAL_NFC_STATUS_OK) isDownloadFirmwareCompleted = true;
       mHalOpenCompletedEvent.signal();
       break;
     }
+    case HAL_NFC_POST_INIT_CPLT_EVT: {
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: HAL_NFC_POST_INIT_CPLT_EVT", func);
+#if (NXP_EXTNS == TRUE)
+      isSignaled = SIGNAL_SIGNALED;
+#endif
+      mHalInitCompletedEvent.signal();
+      break;
+    }
     case HAL_NFC_CLOSE_CPLT_EVT: {
-      DLOG_IF(INFO, nfc_debug_enabled)
-          << StringPrintf("%s: HAL_NFC_CLOSE_CPLT_EVT", func);
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: HAL_NFC_CLOSE_CPLT_EVT", func);
+#if (NXP_EXTNS == TRUE)
+      isSignaled = SIGNAL_SIGNALED;
+#endif
       break;
     }
   }
@@ -811,7 +1223,23 @@ void NfcAdaptation::HalDownloadFirmwareCallback(nfc_event_t event,
 void NfcAdaptation::HalDownloadFirmwareDataCallback(__attribute__((unused))
                                                     uint16_t data_len,
                                                     __attribute__((unused))
-                                                    uint8_t* p_data) {}
+                                                    uint8_t* p_data) {
+#if (NXP_EXTNS == TRUE)
+  isSignaled = SIGNAL_SIGNALED;
+  if (data_len > 3) {
+    evt_status = NFC_STATUS_OK;
+    if (p_data[0] == 0x40 && p_data[1] == 0x00) {
+      mHalCoreResetCompletedEvent.signal();
+    } else if (p_data[0] == 0x40 && p_data[1] == 0x01) {
+      mHalCoreInitCompletedEvent.signal();
+    }
+  } else {
+    evt_status = NFC_STATUS_FAILED;
+    mHalCoreResetCompletedEvent.signal();
+    mHalCoreInitCompletedEvent.signal();
+  }
+#endif
+}
 
 /*******************************************************************************
 **
@@ -941,3 +1369,345 @@ AutoThreadMutex::AutoThreadMutex(ThreadMutex& m) : mm(m) { mm.lock(); }
 **
 *******************************************************************************/
 AutoThreadMutex::~AutoThreadMutex() { mm.unlock(); }
+
+#if (NXP_EXTNS == TRUE)
+/***************************************************************************
+**
+** Function         initializeGlobalAppDtaMode.
+**
+** Description      initialize Dta App Mode flag.
+**
+** Returns          None.
+**
+***************************************************************************/
+void initializeGlobalAppDtaMode() {
+  appl_dta_mode_flag = 0x01;
+  ALOGD("%s: DTA Enabled", __func__);
+}
+#endif
+/***************************************************************************
+**
+** Function         NfcAdaptation::setEseState
+**
+** Description      This function is called for to update ese P61 state.
+**
+** Returns          None.
+**
+***************************************************************************/
+uint32_t NfcAdaptation::HalsetEseState(tNxpEseState ESEstate) {
+  const char* func = "NfcAdaptation::HalsetEseState";
+  uint32_t status = NFA_STATUS_FAILED;
+  uint8_t ret = 0;
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    ret = mHalNxpNfcLegacy->setEseState((NxpNfcHalEseState)ESEstate);
+    if(!ret){
+      ALOGE("NfcAdaptation::setEseState mHalNxpNfcLegacy completed");
+      status = NFA_STATUS_OK;
+    } else {
+      ALOGE("NfcAdaptation::setEseState mHalNxpNfcLegacy failed");
+    }
+  }
+  return status;
+}
+
+
+/*******************************************************************************
+ **
+ ** Function         phNxpNciHal_getchipType
+ **
+ ** Description      Gets the chipType from hal which is already configured
+ **                  during init time.
+ **
+ ** Returns          chipType
+ *******************************************************************************/
+uint8_t NfcAdaptation::HalgetchipType() {
+  const char* func = "NfcAdaptation::HalgetchipType";
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+  return mHalNxpNfcLegacy->getchipType();
+}
+
+
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::setNfcServicePid
+**
+** Description      This function request to pn54x driver to
+**                  update NFC service process ID for signalling.
+**
+** Returns          0 if api call success, else -1
+***************************************************************************/
+uint16_t NfcAdaptation::HalsetNfcServicePid(uint64_t NfcNxpServicePid) {
+  const char* func = "NfcAdaptation::HalsetNfcServicePid";
+  uint16_t status = NFA_STATUS_FAILED;
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    status = mHalNxpNfcLegacy->setNfcServicePid(NfcNxpServicePid);
+
+    if(status != NFA_STATUS_FAILED){
+      ALOGE("NfcAdaptation::setNfcServicePid mHalNxpNfcLegacy completed");
+    } else {
+      ALOGE("NfcAdaptation::setNfcServicePid mHalNxpNfcLegacy failed");
+    }
+  }
+
+  return status;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::getEseState
+**
+** Description      This function is called for to get ese state.
+**
+** Returns          Status.
+**
+***************************************************************************/
+uint32_t NfcAdaptation::HalgetEseState() {
+  const char* func = "NfcAdaptation::HalgetEseState";
+  uint32_t status = NFA_STATUS_FAILED;
+
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    status = mHalNxpNfcLegacy->getEseState();
+    if(status != NFA_STATUS_FAILED){
+      ALOGE("NfcAdaptation::getEseState mHalNxpNfcLegacy completed");
+    } else {
+      ALOGE("NfcAdaptation::getEseState mHalNxpNfcLegacy failed");
+    }
+  }
+
+  return status;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::HalSpiDwpSync
+**
+** Description      This function is called for to update ese P61 state.
+**
+** Returns          None.
+**
+***************************************************************************/
+uint16_t NfcAdaptation::HalSpiDwpSync(uint32_t level) {
+  const char* func = "NfcAdaptation::HalSpiDwpSync";
+  uint16_t ret = 0;
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    ret = mHalNxpNfcLegacy->spiDwpSync(level);
+  }
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Exit", func);
+
+  return ret;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::HalRelForceDwpOnOffWait
+**
+** Description      This function is called for to update ese P61 state.
+**
+** Returns          None.
+**
+***************************************************************************/
+uint16_t NfcAdaptation::HalRelForceDwpOnOffWait(uint32_t level) {
+  const char* func = "NfcAdaptation::HalRelForceDwpOnOffWait";
+  uint16_t ret = 0;
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    ret = mHalNxpNfcLegacy->RelForceDwpOnOffWait(level);
+  }
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Exit", func);
+
+  return ret;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::HalHciInitUpdateState
+**
+** Description      This function is called for to update ese P61 state.
+**
+** Returns          None.
+**
+***************************************************************************/
+int32_t NfcAdaptation::HalHciInitUpdateState(tNFC_HCI_INIT_STATUS HciStatus) {
+  const char* func = "NfcAdaptation::HalHciInitUpdateState";
+  uint16_t ret = 0;
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    ret = mHalNxpNfcLegacy->hciInitUpdateState((NfcHciInitStatus)HciStatus);
+  }
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Exit", func);
+
+  return ret;
+}
+
+/*******************************************************************************
+ ** Function         HalGetProperty_cb
+ **
+ ** Description      This is a callback for HalGetProperty. It shall be called
+ **                  from HAL to return the value of requested property.
+ **
+ ** Parameters       ::android::hardware::hidl_string
+ **
+ ** Return           void
+ *********************************************************************/
+static void HalGetCachedNfccConfig_cb(NxpNciCfgInfo CfgInfo) {
+    memcpy(&(NfcAdaptation::GetInstance().AdapCfgInfo),&CfgInfo,sizeof(NxpNciCfgInfo));
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("isGetcfg = %d",NfcAdaptation::GetInstance().AdapCfgInfo.isGetcfg);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("total_duration = %d",NfcAdaptation::GetInstance().AdapCfgInfo.total_duration[0]);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("total_duration_len = %d",NfcAdaptation::GetInstance().AdapCfgInfo.total_duration_len);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("atr_req_gen_bytes = %d",NfcAdaptation::GetInstance().AdapCfgInfo.atr_req_gen_bytes[0]);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("atr_req_gen_bytes_len = %d",NfcAdaptation::GetInstance().AdapCfgInfo.atr_req_gen_bytes_len);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("atr_res_gen_bytes = %d",NfcAdaptation::GetInstance().AdapCfgInfo.atr_res_gen_bytes[0]);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("atr_res_gen_bytes_len = %d",NfcAdaptation::GetInstance().AdapCfgInfo.atr_res_gen_bytes_len);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("pmid_wt = %d",NfcAdaptation::GetInstance().AdapCfgInfo.pmid_wt[0]);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("pmid_wt_len = %d",NfcAdaptation::GetInstance().AdapCfgInfo.pmid_wt_len);
+
+  return;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::GetCachedNfccConfig
+**
+** Description      This function is called for to update ese P61 state.
+**
+** Returns          void.
+**
+***************************************************************************/
+void NfcAdaptation::HalGetCachedNfccConfig(tNxpNci_getCfg_info_t *nxpNciAtrInfo) {
+  const char* func = "NfcAdaptation::HalGetCachedNfccConfig";
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+     mHalNxpNfcLegacy->getCachedNfccConfig(HalGetCachedNfccConfig_cb);
+  }
+
+  memcpy(nxpNciAtrInfo , &(NfcAdaptation::GetInstance().AdapCfgInfo) , sizeof(tNxpNci_getCfg_info_t));
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Exit", func);
+}
+
+
+/*******************************************************************************
+ ** Function         HalGetNxpConfig_cb
+ **
+ ** Description      This is a callback for HalGetNxpConfig. It shall be called
+ **                  from HAL to return the value of Nxp Config.
+ **
+ ** Parameters       ::vendor::nxp::nxpnfclegacy::V1_0::NxpNfcHalConfig
+ **
+ ** Return           void
+ *********************************************************************/
+static void HalGetNxpConfig_cb(const NxpNfcHalConfig& ConfigData) {
+
+  memcpy(&(NfcAdaptation::GetInstance().mNxpNfcHalConfig), &ConfigData, sizeof(NxpNfcHalConfig));
+  return;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::HalGetNxpConfig
+**
+** Description      This function is called for to get Nxp Config.
+**
+** Returns          void.
+**
+***************************************************************************/
+void NfcAdaptation::HalGetNxpConfig(NxpAdaptationConfig& NfcConfigData) {
+  const char* func = "NfcAdaptation::getNxpConfig";
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  if (mHalNxpNfcLegacy != nullptr) {
+    mHalNxpNfcLegacy->getNxpConfig(HalGetNxpConfig_cb);
+    memcpy(&NfcConfigData , &(NfcAdaptation::GetInstance().mNxpNfcHalConfig) , sizeof(NxpAdaptationConfig));
+  }
+}
+
+/*******************************************************************************
+ ** Function         HalNciTransceive_cb
+ **
+ ** Description      This is a callback for HalGetProperty. It shall be called
+ **                  from HAL to return the value of requested property.
+ **
+ ** Parameters       ::android::hardware::hidl_string
+ **
+ ** Return           void
+ *********************************************************************/
+static void HalNciTransceive_cb(const NxpNciExtnResp& out) {
+    memcpy(&(NfcAdaptation::GetInstance().mNciResp),&out,sizeof(NxpNciExtnResp));
+  return;
+}
+
+/***************************************************************************
+**
+** Function         NfcAdaptation::HalNciTransceive
+**
+** Description      This function does tarnsceive of nci command
+**
+** Returns          NfcStatus.
+**
+***************************************************************************/
+uint32_t NfcAdaptation::HalNciTransceive(phNxpNci_Extn_Cmd_t* NciCmd,phNxpNci_Extn_Resp_t* NciResp) {
+  const char* func = "NfcAdaptation::nciTransceive";
+  NxpNciExtnCmd inNciCmd;
+  uint32_t status = 0;
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Enter", func);
+
+  memcpy(&inNciCmd,NciCmd,sizeof(NxpNciExtnCmd));
+
+  if (mHalNxpNfcLegacy != nullptr) {
+     mHalNxpNfcLegacy->nciTransceive(inNciCmd,HalNciTransceive_cb);
+     status = (NfcAdaptation::GetInstance().mNciResp).status;
+     memcpy(NciResp , &(NfcAdaptation::GetInstance().mNciResp) , sizeof(phNxpNci_Extn_Resp_t));
+  }
+
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s : Exit", func);
+  return status;
+
+}
+#if (NXP_EXTNS == TRUE)
+/***************************************************************************
+**
+** Function         getVendorNumConfig
+**
+** Description      Reads integer vendor confg value
+**
+** Returns          int value.
+**
+***************************************************************************/
+int NfcAdaptation::getVendorNumConfig(const char* configName) {
+  std::string key = configName, value;
+  if (mHalNxpNfc != NULL) /*using lambda expression for hidl callback function*/
+    mHalNxpNfc->getVendorParam(configName,
+                               [&value](std::string res) { value = res; });
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
+      "%s : configName:%s -- value:%s", __func__, configName, value.c_str());
+  if (value.empty())
+    return 0;
+  else
+    return std::atoi(value.c_str());
+}
+#endif

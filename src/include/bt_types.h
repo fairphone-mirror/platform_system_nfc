@@ -30,6 +30,12 @@
 /* start timer */
 #define BT_EVT_TO_START_TIMER 0x3c00
 
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#define TRACE_TYPE_MAX_NUM 20
+#define TRACE_TYPE_ALL 0xffff
+/* MODIFIED-END by zhangjie,BUG-10277814*/
+
 /* start quick timer */
 #define BT_EVT_TO_START_QUICK_TIMER 0x3e00
+
 #endif
