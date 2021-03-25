@@ -4,7 +4,7 @@ cc_library_shared {
             instruction_set: "arm",
         },
     },
-    name: "libnfc-nci",
+    name: "_deprecated_libnfc-nci",
     shared_libs: [
         "libcutils",
         "liblog",
