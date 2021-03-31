@@ -15,6 +15,25 @@
  *  limitations under the License.
  *
  ******************************************************************************/
+/******************************************************************************
+ *
+ *  The original Work has been changed by NXP.
+ *
+ *  Copyright 2018-2020 NXP
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ ******************************************************************************/
 
 /******************************************************************************
  *
@@ -28,10 +47,10 @@
 #include <base/logging.h>
 #include <log/log.h>
 
-#include "bt_types.h"
 #include "gki.h"
-#include "llcp_defs.h"
+#include "bt_types.h"
 #include "llcp_int.h"
+#include "llcp_defs.h"
 #include "nfc_int.h"
 
 using android::base::StringPrintf;
@@ -44,11 +63,11 @@ extern bool nfc_debug_enabled;
 **
 ** Description      Parse LLCP Link parameters
 **
-** Returns          TRUE if success
+** Returns          true if success
 **
 *******************************************************************************/
 bool llcp_util_parse_link_params(uint16_t length, uint8_t* p_bytes) {
-  uint8_t param_type, param_len, *p = p_bytes;
+  uint8_t param_type, param_len, * p = p_bytes;
 
   while (length >= 2) {
     BE_STREAM_TO_UINT8(param_type, p);
@@ -68,8 +87,7 @@ bool llcp_util_parse_link_params(uint16_t length, uint8_t* p_bytes) {
           return false;
         }
         BE_STREAM_TO_UINT8(llcp_cb.lcb.peer_version, p);
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("Peer Version - 0x%02X", llcp_cb.lcb.peer_version);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("Peer Version - 0x%02X", llcp_cb.lcb.peer_version);
         break;
 
       case LLCP_MIUX_TYPE:
@@ -81,8 +99,7 @@ bool llcp_util_parse_link_params(uint16_t length, uint8_t* p_bytes) {
         BE_STREAM_TO_UINT16(llcp_cb.lcb.peer_miu, p);
         llcp_cb.lcb.peer_miu &= LLCP_MIUX_MASK;
         llcp_cb.lcb.peer_miu += LLCP_DEFAULT_MIU;
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("Peer MIU - %d bytes", llcp_cb.lcb.peer_miu);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("Peer MIU - %d bytes", llcp_cb.lcb.peer_miu);
         break;
 
       case LLCP_WKS_TYPE:
@@ -92,8 +109,7 @@ bool llcp_util_parse_link_params(uint16_t length, uint8_t* p_bytes) {
           return false;
         }
         BE_STREAM_TO_UINT16(llcp_cb.lcb.peer_wks, p);
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("Peer WKS - 0x%04X", llcp_cb.lcb.peer_wks);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("Peer WKS - 0x%04X", llcp_cb.lcb.peer_wks);
         break;
 
       case LLCP_LTO_TYPE:
@@ -104,8 +120,7 @@ bool llcp_util_parse_link_params(uint16_t length, uint8_t* p_bytes) {
         }
         BE_STREAM_TO_UINT8(llcp_cb.lcb.peer_lto, p);
         llcp_cb.lcb.peer_lto *= LLCP_LTO_UNIT; /* 10ms unit */
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("Peer LTO - %d ms", llcp_cb.lcb.peer_lto);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("Peer LTO - %d ms", llcp_cb.lcb.peer_lto);
         break;
 
       case LLCP_OPT_TYPE:
@@ -115,17 +130,17 @@ bool llcp_util_parse_link_params(uint16_t length, uint8_t* p_bytes) {
           return false;
         }
         BE_STREAM_TO_UINT8(llcp_cb.lcb.peer_opt, p);
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("Peer OPT - 0x%02X", llcp_cb.lcb.peer_opt);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("Peer OPT - 0x%02X", llcp_cb.lcb.peer_opt);
         break;
 
       default:
-        LOG(ERROR) << StringPrintf("Unexpected type 0x%x", param_type);
+        LOG(ERROR) << StringPrintf(
+            "llcp_util_parse_link_params (): Unexpected type 0x%x", param_type);
         p += param_len;
         break;
     }
   }
-  return true;
+  return (true);
 }
 
 /*******************************************************************************
@@ -201,9 +216,9 @@ void llcp_util_adjust_dl_rx_congestion(void) {
           llcp_cb.dlcb[idx].rx_congest_threshold = LLCP_DL_MIN_RX_CONGEST;
         }
 
-        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-            "DLC[%d], local_rw=%d, rx_congest_threshold=%d", idx,
-            llcp_cb.dlcb[idx].local_rw, llcp_cb.dlcb[idx].rx_congest_threshold);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("DLC[%d], local_rw=%d, rx_congest_threshold=%d", idx,
+                          llcp_cb.dlcb[idx].local_rw,
+                          llcp_cb.dlcb[idx].rx_congest_threshold);
       }
     }
   }
@@ -226,7 +241,7 @@ void llcp_util_check_rx_congested_status(void) {
     if (llcp_cb.total_rx_ui_pdu + llcp_cb.total_rx_i_pdu <=
         llcp_cb.overall_rx_congest_end) {
       DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-          "rx link is uncongested, "
+          "llcp_util_check_rx_congested_status (): rx link is uncongested, "
           "%d+%d <= %d",
           llcp_cb.total_rx_ui_pdu, llcp_cb.total_rx_i_pdu,
           llcp_cb.overall_rx_congest_end);
@@ -246,7 +261,7 @@ void llcp_util_check_rx_congested_status(void) {
     if (llcp_cb.total_rx_ui_pdu + llcp_cb.total_rx_i_pdu >=
         llcp_cb.overall_rx_congest_start) {
       LOG(WARNING) << StringPrintf(
-          "rx link is congested, %d+%d "
+          "llcp_util_check_rx_congested_status (): rx link is congested, %d+%d "
           ">= %d",
           llcp_cb.total_rx_ui_pdu, llcp_cb.total_rx_i_pdu,
           llcp_cb.overall_rx_congest_start);
@@ -282,6 +297,7 @@ tLLCP_STATUS llcp_util_send_ui(uint8_t ssap, uint8_t dsap,
   p_msg->len += LLCP_PDU_HEADER_SIZE;
 
   p = (uint8_t*)(p_msg + 1) + p_msg->offset;
+
   UINT16_TO_BE_STREAM(p, LLCP_GET_PDU_HEADER(dsap, LLCP_PDU_UI_TYPE, ssap));
 
   GKI_enqueue(&p_app_cb->ui_xmit_q, p_msg);
@@ -298,9 +314,8 @@ tLLCP_STATUS llcp_util_send_ui(uint8_t ssap, uint8_t dsap,
     /* or notify uncongestion later */
     p_app_cb->is_ui_tx_congested = true;
 
-    LOG(WARNING) << StringPrintf(
-        "Logical link (SAP=0x%X) congested: ui_xmit_q.count=%d", ssap,
-        p_app_cb->ui_xmit_q.count);
+    LOG(WARNING) << StringPrintf("Logical link (SAP=0x%X) congested: ui_xmit_q.count=%d",
+                        ssap, p_app_cb->ui_xmit_q.count);
 
     status = LLCP_STATUS_CONGESTED;
   }
@@ -348,8 +363,9 @@ tLLCP_DLCB* llcp_util_allocate_data_link(uint8_t reg_sap, uint8_t remote_sap) {
   tLLCP_DLCB* p_dlcb = nullptr;
   int idx;
 
-  DLOG_IF(INFO, nfc_debug_enabled)
-      << StringPrintf("reg_sap = 0x%x, remote_sap = 0x%x", reg_sap, remote_sap);
+  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
+      "llcp_util_allocate_data_link (): reg_sap = 0x%x, remote_sap = 0x%x",
+      reg_sap, remote_sap);
 
   for (idx = 0; idx < LLCP_MAX_DATA_LINK; idx++) {
     if (llcp_cb.dlcb[idx].state == LLCP_DLC_STATE_IDLE) {
@@ -361,7 +377,7 @@ tLLCP_DLCB* llcp_util_allocate_data_link(uint8_t reg_sap, uint8_t remote_sap) {
   }
 
   if (!p_dlcb) {
-    LOG(ERROR) << StringPrintf("Out of DLCB");
+    LOG(ERROR) << StringPrintf("llcp_util_allocate_data_link (): Out of DLCB");
   } else {
     p_dlcb->p_app_cb = llcp_util_get_app_cb(reg_sap);
     p_dlcb->local_sap = reg_sap;
@@ -372,7 +388,7 @@ tLLCP_DLCB* llcp_util_allocate_data_link(uint8_t reg_sap, uint8_t remote_sap) {
     llcp_cb.num_data_link_connection++;
 
     DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-        "local_sap = 0x%x, remote_sap = 0x%x, "
+        "llcp_util_allocate_data_link (): local_sap = 0x%x, remote_sap = 0x%x, "
         "num_data_link_connection = %d",
         p_dlcb->local_sap, p_dlcb->remote_sap,
         llcp_cb.num_data_link_connection);
@@ -391,8 +407,8 @@ tLLCP_DLCB* llcp_util_allocate_data_link(uint8_t reg_sap, uint8_t remote_sap) {
 ******************************************************************************/
 void llcp_util_deallocate_data_link(tLLCP_DLCB* p_dlcb) {
   if (p_dlcb) {
-    DLOG_IF(INFO, nfc_debug_enabled)
-        << StringPrintf("local_sap = 0x%x", p_dlcb->local_sap);
+    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("llcp_util_deallocate_data_link (): local_sap = 0x%x",
+                      p_dlcb->local_sap);
 
     if (p_dlcb->state != LLCP_DLC_STATE_IDLE) {
       nfc_stop_quick_timer(&p_dlcb->timer);
@@ -405,7 +421,8 @@ void llcp_util_deallocate_data_link(tLLCP_DLCB* p_dlcb) {
       }
 
       DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-          "num_data_link_connection = %d", llcp_cb.num_data_link_connection);
+          "llcp_util_deallocate_data_link (): num_data_link_connection = %d",
+          llcp_cb.num_data_link_connection);
     }
   }
 }
@@ -486,7 +503,7 @@ tLLCP_STATUS llcp_util_send_connect(tLLCP_DLCB* p_dlcb,
 *******************************************************************************/
 tLLCP_STATUS llcp_util_parse_connect(uint8_t* p_bytes, uint16_t length,
                                      tLLCP_CONNECTION_PARAMS* p_params) {
-  uint8_t param_type, param_len, *p = p_bytes;
+  uint8_t param_type, param_len, * p = p_bytes;
 
   p_params->miu = LLCP_DEFAULT_MIU;
   p_params->rw = LLCP_DEFAULT_RW;
@@ -515,8 +532,8 @@ tLLCP_STATUS llcp_util_parse_connect(uint8_t* p_bytes, uint16_t length,
         p_params->miu &= LLCP_MIUX_MASK;
         p_params->miu += LLCP_DEFAULT_MIU;
 
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("LLCP_MIUX_TYPE:%d", p_params->miu);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("llcp_util_parse_connect (): LLCP_MIUX_TYPE:%d",
+                          p_params->miu);
         break;
 
       case LLCP_RW_TYPE:
@@ -528,11 +545,12 @@ tLLCP_STATUS llcp_util_parse_connect(uint8_t* p_bytes, uint16_t length,
         BE_STREAM_TO_UINT8(p_params->rw, p);
         p_params->rw &= 0x0F;
 
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("LLCP_RW_TYPE:%d", p_params->rw);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("llcp_util_parse_connect (): LLCP_RW_TYPE:%d",
+                          p_params->rw);
         break;
 
       case LLCP_SN_TYPE:
+
         if (param_len == 0) {
           p_params->sn[0] = 0;  // make "sn" null terminated zero-length string
           /* indicate that SN type is included without SN */
@@ -546,12 +564,13 @@ tLLCP_STATUS llcp_util_parse_connect(uint8_t* p_bytes, uint16_t length,
         }
         p += param_len;
 
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("LLCP_SN_TYPE:<%s>", p_params->sn);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("llcp_util_parse_connect (): LLCP_SN_TYPE:<%s>",
+                          p_params->sn);
         break;
 
       default:
-        LOG(ERROR) << StringPrintf("Unexpected type 0x%x", param_type);
+        LOG(ERROR) << StringPrintf("llcp_util_parse_connect (): Unexpected type 0x%x",
+                          param_type);
         p += param_len;
         break;
     }
@@ -626,12 +645,12 @@ tLLCP_STATUS llcp_util_send_cc(tLLCP_DLCB* p_dlcb,
 *******************************************************************************/
 tLLCP_STATUS llcp_util_parse_cc(uint8_t* p_bytes, uint16_t length,
                                 uint16_t* p_miu, uint8_t* p_rw) {
-  uint8_t param_type, param_len, *p = p_bytes;
+  uint8_t param_type, param_len, * p = p_bytes;
 
   *p_miu = LLCP_DEFAULT_MIU;
   *p_rw = LLCP_DEFAULT_RW;
 
-  while (length >= 2) {
+  while (length >=2 ) {
     BE_STREAM_TO_UINT8(param_type, p);
     BE_STREAM_TO_UINT8(param_len, p);
     if (length < param_len + 2) {
@@ -652,8 +671,7 @@ tLLCP_STATUS llcp_util_parse_cc(uint8_t* p_bytes, uint16_t length,
         (*p_miu) &= LLCP_MIUX_MASK;
         (*p_miu) += LLCP_DEFAULT_MIU;
 
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("LLCP_MIUX_TYPE:%d", *p_miu);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("llcp_util_parse_cc (): LLCP_MIUX_TYPE:%d", *p_miu);
         break;
 
       case LLCP_RW_TYPE:
@@ -665,12 +683,12 @@ tLLCP_STATUS llcp_util_parse_cc(uint8_t* p_bytes, uint16_t length,
         BE_STREAM_TO_UINT8((*p_rw), p);
         (*p_rw) &= 0x0F;
 
-        DLOG_IF(INFO, nfc_debug_enabled)
-            << StringPrintf("LLCP_RW_TYPE:%d", *p_rw);
+        DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("llcp_util_parse_cc (): LLCP_RW_TYPE:%d", *p_rw);
         break;
 
       default:
-        LOG(ERROR) << StringPrintf("Unexpected type 0x%x", param_type);
+        LOG(ERROR) << StringPrintf("llcp_util_parse_cc (): Unexpected type 0x%x",
+                          param_type);
         p += param_len;
         break;
     }
@@ -722,6 +740,7 @@ void llcp_util_build_info_pdu(tLLCP_DLCB* p_dlcb, NFC_HDR* p_msg) {
 
   p_msg->offset -= LLCP_PDU_HEADER_SIZE + LLCP_SEQUENCE_SIZE;
   p_msg->len += LLCP_PDU_HEADER_SIZE + LLCP_SEQUENCE_SIZE;
+
   p = (uint8_t*)(p_msg + 1) + p_msg->offset;
 
   UINT16_TO_BE_STREAM(p,
@@ -775,7 +794,7 @@ tLLCP_STATUS llcp_util_send_frmr(tLLCP_DLCB* p_dlcb, uint8_t flags,
 
     return LLCP_STATUS_SUCCESS;
   } else {
-    LOG(ERROR) << StringPrintf("Out of resource");
+    LOG(ERROR) << StringPrintf("llcp_util_send_frmr (): Out of resource");
     return LLCP_STATUS_FAIL;
   }
 }
@@ -815,7 +834,7 @@ void llcp_util_send_rr_rnr(tLLCP_DLCB* p_dlcb) {
   if ((p_dlcb->local_busy) || (p_dlcb->is_rx_congested) ||
       (llcp_cb.overall_rx_congested)) {
     DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-        ""
+        "llcp_util_send_rr_rnr (): "
         "local_busy=%d,is_rx_congested=%d,overall_rx_congested=%d",
         p_dlcb->local_busy, p_dlcb->is_rx_congested,
         llcp_cb.overall_rx_congested);
@@ -848,14 +867,14 @@ void llcp_util_send_rr_rnr(tLLCP_DLCB* p_dlcb) {
 
     UINT8_TO_BE_STREAM(p, rcv_seq);
 
-    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-        "LLCP TX - N(S,R):(NA,%d) V(S,SA,R,RA):(%d,%d,%d,%d)",
-        p_dlcb->next_rx_seq, p_dlcb->next_tx_seq, p_dlcb->rcvd_ack_seq,
-        p_dlcb->next_rx_seq, p_dlcb->sent_ack_seq);
+    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("LLCP TX - N(S,R):(NA,%d) V(S,SA,R,RA):(%d,%d,%d,%d)",
+                      p_dlcb->next_rx_seq, p_dlcb->next_tx_seq,
+                      p_dlcb->rcvd_ack_seq, p_dlcb->next_rx_seq,
+                      p_dlcb->sent_ack_seq);
     GKI_enqueue(&llcp_cb.lcb.sig_xmit_q, p_msg);
     llcp_link_check_send_data();
   } else {
-    LOG(ERROR) << StringPrintf("Out of resource");
+    LOG(ERROR) << StringPrintf("llcp_util_send_rr_rnr (): Out of resource");
   }
 }
 

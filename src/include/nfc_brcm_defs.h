@@ -49,6 +49,8 @@
 #define NCI_INTERFACE_VS_MIFARE NCI_PROTOCOL_MIFARE
 #define NCI_INTERFACE_VS_T2T_CE 0x82 /* for Card Emulation side */
 
+#define NCI_PARAM_ID_T1T_RDR_ONLY 0xA7 // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
+
 #define NFC_SNOOZE_MODE_UART 0x01    /* Snooze mode for UART    */
 
 #define NFC_SNOOZE_ACTIVE_LOW 0x00  /* high to low voltage is asserting */
