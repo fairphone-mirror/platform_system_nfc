@@ -57,6 +57,10 @@ class ConfigFile {
 
  private:
   ConfigValue& getValue(const std::string& key);
-
+  /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+  bool updateConfig(const std::string& config, ConfigValue& value);
+  bool isUpdateAllowed(const std::string& key);
+  std::string cur_file_name_ = "";
+  /* MODIFIED-END by zhangjie,BUG-10277814*/
   std::map<std::string, ConfigValue> values_;
 };

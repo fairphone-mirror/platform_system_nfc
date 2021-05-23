@@ -18,8 +18,11 @@
 #ifndef GKI_INT_H
 #define GKI_INT_H
 
-#include <pthread.h>
 #include "gki_common.h"
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#include <stdlib.h>
+#include <pthread.h>
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /**********************************************************************
 ** OS specific definitions
@@ -55,4 +58,4 @@ typedef struct {
 
 extern tGKI_CB gki_cb;
 
-#endif
+#endif // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
