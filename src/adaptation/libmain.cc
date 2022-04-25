@@ -15,14 +15,33 @@
  *  limitations under the License.
  *
  ******************************************************************************/
+/******************************************************************************
+*
+*  The original Work has been changed by NXP.
+*
+*  Licensed under the Apache License, Version 2.0 (the "License");
+*  you may not use this file except in compliance with the License.
+*  You may obtain a copy of the License at
+*
+*  http://www.apache.org/licenses/LICENSE-2.0
+*
+*  Unless required by applicable law or agreed to in writing, software
+*  distributed under the License is distributed on an "AS IS" BASIS,
+*  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+*  See the License for the specific language governing permissions and
+*  limitations under the License.
+*
+*  Copyright 2020 NXP
+*
+******************************************************************************/
 #include <android-base/stringprintf.h>
 #include <base/logging.h>
+#include <stdlib.h>
 #include <fcntl.h>
-#include <vector>
-
-#include "CrcChecksum.h"
 #include "nfa_nv_ci.h"
 #include "nfc_hal_nv_co.h"
+#include "CrcChecksum.h"
+#include <vector>
 
 using android::base::StringPrintf;
 
@@ -97,16 +116,14 @@ extern void nfa_nv_co_read(uint8_t* pBuffer, uint16_t nbytes, uint8_t block) {
     size_t actualReadData = read(fileStream, pBuffer, nbytes);
     close(fileStream);
     if (actualReadData > 0) {
-      DLOG_IF(INFO, nfc_debug_enabled)
-          << StringPrintf("%s: data size=%zu", __func__, actualReadData);
+      DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: data size=%zu", __func__, actualReadData);
       nfa_nv_ci_read(actualReadData, NFA_NV_CO_OK, block);
     } else {
       LOG(ERROR) << StringPrintf("%s: fail to read", __func__);
       nfa_nv_ci_read(0, NFA_NV_CO_FAIL, block);
     }
   } else {
-    DLOG_IF(INFO, nfc_debug_enabled)
-        << StringPrintf("%s: fail to open", __func__);
+    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: fail to open", __func__);
     nfa_nv_ci_read(0, NFA_NV_CO_FAIL, block);
   }
 }
@@ -134,17 +151,13 @@ extern void nfa_nv_co_write(const uint8_t* pBuffer, uint16_t nbytes,
                             uint8_t block) {
   std::string filename = getFilenameForBlock(block);
 
-  DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf(
-      "%s: bytes=%u; file=%s", __func__, nbytes, filename.c_str());
-
   int fileStream =
       open(filename.c_str(), O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
   if (fileStream >= 0) {
     uint16_t checksum = crcChecksumCompute(pBuffer, nbytes);
     size_t actualWrittenCrc = write(fileStream, &checksum, sizeof(checksum));
     size_t actualWrittenData = write(fileStream, pBuffer, nbytes);
-    DLOG_IF(INFO, nfc_debug_enabled)
-        << StringPrintf("%s: %zu bytes written", __func__, actualWrittenData);
+    DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s: %zu bytes written", __func__, actualWrittenData);
     if ((actualWrittenData == nbytes) &&
         (actualWrittenCrc == sizeof(checksum))) {
       nfa_nv_ci_write(NFA_NV_CO_OK);
@@ -217,7 +230,6 @@ void delete_stack_non_volatile_store(bool forceDelete) {
 *******************************************************************************/
 void verify_stack_non_volatile_store() {
   DLOG_IF(INFO, nfc_debug_enabled) << StringPrintf("%s", __func__);
-
   const std::vector<unsigned> verify_blocks = {DH_NV_BLOCK, HC_F2_NV_BLOCK,
                                                HC_F3_NV_BLOCK, HC_F4_NV_BLOCK,
                                                HC_F5_NV_BLOCK};

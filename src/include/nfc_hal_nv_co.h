@@ -25,8 +25,7 @@
 #define NFC_HAL_NV_CO_H
 
 #include "nfc_hal_target.h"
-
-#if (NFC_HAL_HCI_INCLUDED == TRUE)
+#if (NFC_HAL_HCI_INCLUDED == true) // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 
 #include <time.h>
 
@@ -49,9 +48,12 @@ typedef uint8_t tNFC_HAL_NV_CO_STATUS;
 /*****************************************************************************
 **  Function Declarations
 *****************************************************************************/
-/**************************
-**  Common Functions
-***************************/
+
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+extern void nfa_nv_ci_read(uint16_t num_bytes_read, tNFA_NV_CO_STATUS status,
+                           uint8_t block);
+extern void nfa_nv_ci_write(tNFA_NV_CO_STATUS status);
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 #endif /* NFC_HAL_HCI_INCLUDED */
 #endif /* NFC_HAL_NV_CO_H */

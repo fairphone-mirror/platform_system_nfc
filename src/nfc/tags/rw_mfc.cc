@@ -15,6 +15,26 @@
  *******************************************************************************/
 
 /******************************************************************************
+*
+*  The original Work has been changed by NXP.
+*
+*  Licensed under the Apache License, Version 2.0 (the "License");
+*  you may not use this file except in compliance with the License.
+*  You may obtain a copy of the License at
+*
+*  http://www.apache.org/licenses/LICENSE-2.0
+*
+*  Unless required by applicable law or agreed to in writing, software
+*  distributed under the License is distributed on an "AS IS" BASIS,
+*  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+*  See the License for the specific language governing permissions and
+*  limitations under the License.
+*
+*  Copyright 2020 NXP
+*
+******************************************************************************/
+
+/******************************************************************************
  *
  *  This file contains the implementation for Mifare Classic tag in
  *  Reader/Writer mode.
@@ -226,6 +246,11 @@ static void rw_mfc_handle_format_rsp(uint8_t* p_data) {
   NFC_HDR* mfc_data;
   uint8_t* p;
 
+  if (!p_data) {
+    DLOG_IF(INFO, nfc_debug_enabled)
+        << StringPrintf("%sEmpty buffer. Returning!!",__func__);
+        return;
+  }
   mfc_data = (NFC_HDR*)p_data;
   /* Assume the data is just the response byte sequence */
   p = (uint8_t*)(mfc_data + 1) + mfc_data->offset;
@@ -429,6 +454,11 @@ static void rw_mfc_handle_write_rsp(uint8_t* p_data) {
   NFC_HDR* mfc_data;
   uint8_t* p;
 
+  if (!p_data) {
+    DLOG_IF(INFO, nfc_debug_enabled)
+        << StringPrintf("%sEmpty buffer. Returning!!",__func__);
+        return;
+  }
   mfc_data = (NFC_HDR*)p_data;
   /* Assume the data is just the response byte sequence */
   p = (uint8_t*)(mfc_data + 1) + mfc_data->offset;
@@ -631,8 +661,13 @@ static void rw_mfc_conn_cback(uint8_t conn_id, tNFC_CONN_EVT event,
                               tNFC_CONN* p_data) {
   tRW_MFC_CB* p_mfc = &rw_cb.tcb.mfc;
   tRW_READ_DATA evt_data;
-  NFC_HDR* mfc_data = nullptr;
+  NFC_HDR* mfc_data = {};
   tRW_DATA rw_data;
+
+  if (!p_data) {
+    LOG(ERROR) << __func__ << "Invalid p_data";
+    return;
+  }
 
   DLOG_IF(INFO, nfc_debug_enabled)
       << StringPrintf("%s conn_id=%i, evt=0x%x", __func__, conn_id, event);
@@ -676,13 +711,16 @@ static void rw_mfc_conn_cback(uint8_t conn_id, tNFC_CONN_EVT event,
           evt_data.status = (tNFC_STATUS)(*(uint8_t*)p_data);
         } else if (p_data) {
           evt_data.status = p_data->status;
-        } else {
+        }
+#if(NXP_EXTNS != TRUE)
+        else {
           evt_data.status = NFC_STATUS_FAILED;
         }
-
+#endif
         evt_data.p_data = NULL;
         (*rw_cb.p_cback)(RW_MFC_INTF_ERROR_EVT, (tRW_DATA*)&evt_data);
         break;
+
       }
       nfc_stop_quick_timer(&p_mfc->timer);
       break;
@@ -690,6 +728,8 @@ static void rw_mfc_conn_cback(uint8_t conn_id, tNFC_CONN_EVT event,
     default:
       break;
   }
+
+  /* Assume the data is just the response byte sequence */
 
   switch (p_mfc->state) {
     case RW_MFC_STATE_IDLE:
@@ -918,6 +958,11 @@ static void rw_mfc_handle_tlv_detect_rsp(uint8_t* p_data) {
   NFC_HDR* mfc_data;
   uint8_t* p;
 
+  if (!p_data) {
+  DLOG_IF(INFO, nfc_debug_enabled)
+        << StringPrintf("%sEmpty buffer. Returning!!",__func__);
+        return;
+  }
   mfc_data = (NFC_HDR*)p_data;
   /* Assume the data is just the response byte sequence */
   p = (uint8_t*)(mfc_data + 1) + mfc_data->offset;
@@ -1262,6 +1307,11 @@ static void rw_mfc_handle_ndef_read_rsp(uint8_t* p_data) {
   NFC_HDR* mfc_data;
   uint8_t* p;
 
+  if (!p_data) {
+    DLOG_IF(INFO, nfc_debug_enabled)
+        << StringPrintf("%sEmpty buffer. Returning!!",__func__);
+        return;
+  }
   mfc_data = (NFC_HDR*)p_data;
   /* Assume the data is just the response byte sequence */
   p = (uint8_t*)(mfc_data + 1) + mfc_data->offset;
@@ -1339,6 +1389,7 @@ static void rw_mfc_handle_ndef_read_rsp(uint8_t* p_data) {
  *******************************************************************************/
 static void rw_mfc_process_error() {
   tRW_READ_DATA evt_data = tRW_READ_DATA();
+  memset (&evt_data, 0, sizeof(tRW_READ_DATA));
   tRW_EVENT rw_event = RW_MFC_NDEF_DETECT_EVT;
   NFC_HDR* p_cmd_buf;
   tRW_MFC_CB* p_mfc = &rw_cb.tcb.mfc;

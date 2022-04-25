@@ -18,16 +18,26 @@
 #ifndef DATA_TYPES_H
 #define DATA_TYPES_H
 
-#include <stdbool.h>
 #include <stdint.h>
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#include <stdbool.h>
 
 #ifndef NULL
 #define NULL 0
 #endif
 
+#ifndef false
+#define false 0
+#endif
+
 #ifndef FALSE
 #define FALSE 0
 #endif
+
+#ifndef true
+#define true (!false)
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 #ifndef TRUE
 #define TRUE (!FALSE)
@@ -42,7 +52,7 @@
 #endif
 
 #ifndef BIG_ENDIAN
-#define BIG_ENDIAN FALSE
+#define BIG_ENDIAN false // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 #endif
 
 #endif

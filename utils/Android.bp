@@ -15,11 +15,6 @@ cc_defaults {
             enabled: false,
         },
     },
-    sanitize: {
-        integer_overflow: true,
-        misc_undefined: ["bounds"],
-    },
-
 }
 
 cc_library_static {
@@ -34,7 +29,6 @@ cc_library_static {
     shared_libs: [
         "libbase",
     ],
-
 }
 
 cc_test {

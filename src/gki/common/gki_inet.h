@@ -20,7 +20,7 @@
 
 #include "data_types.h"
 
-#if (BIG_ENDIAN == TRUE)
+#if (BIG_ENDIAN == true) // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 #define ntohs(n) (n)
 #define ntohl(n) (n)
 #define ntoh6(n) (n)

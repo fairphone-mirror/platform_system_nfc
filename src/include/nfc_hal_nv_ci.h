@@ -25,14 +25,9 @@
 #define NFC_HAL_NV_CI_H
 
 #include "nfc_hal_target.h"
-
-#if (NFC_HAL_HCI_INCLUDED == TRUE)
+#if (NFC_HAL_HCI_INCLUDED == true) // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 
 #include "nfc_hal_nv_co.h"
-
-/*****************************************************************************
-**  Function Declarations
-*****************************************************************************/
 
 #endif /* NFC_HAL_HCI_INCLUDED */
 

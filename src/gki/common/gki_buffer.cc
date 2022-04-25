@@ -23,10 +23,10 @@
 #error Number of pools out of range (16 Max)!
 #endif
 
-#if (BTU_STACK_LITE_ENABLED == FALSE)
+#if (BTU_STACK_LITE_ENABLED == false)
 static void gki_add_to_pool_list(uint8_t pool_id);
 static void gki_remove_from_pool_list(uint8_t pool_id);
-#endif /*  BTU_STACK_LITE_ENABLED == FALSE */
+#endif /*  BTU_STACK_LITE_ENABLED == false */
 
 using android::base::StringPrintf;
 
@@ -97,7 +97,7 @@ static bool gki_alloc_free_queue(uint8_t id) {
   if (Q->p_first == nullptr) {
     void* p_mem = GKI_os_malloc((Q->size + BUFFER_PADDING_SIZE) * Q->total);
     if (p_mem) {
-      // re-initialize the queue with allocated memory
+// re-initialize the queue with allocated memory
       gki_init_free_queue(id, Q->size, Q->total, p_mem);
       return true;
     }
@@ -252,37 +252,9 @@ void GKI_init_q(BUFFER_Q* p_q) {
 **
 *******************************************************************************/
 void* GKI_getbuf(uint16_t size) {
-  BUFFER_HDR_T* p_hdr;
-
-#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-  if (size == 0) {
-    LOG(ERROR) << StringPrintf("getbuf: Size is zero");
-    abort();
-  }
-
-  size_t total_sz = size + sizeof(BUFFER_HDR_T);
-  p_hdr = (BUFFER_HDR_T*)GKI_os_malloc(total_sz);
-  if (!p_hdr) {
-    LOG(ERROR) << StringPrintf("unable to allocate buffer!!!!!");
-    abort();
-  }
-
-  memset(p_hdr, 0, total_sz);
-
-  p_hdr->task_id = GKI_get_taskid();
-  p_hdr->status = BUF_STATUS_UNLINKED;
-  p_hdr->p_next = nullptr;
-  p_hdr->Type = 0;
-
-  p_hdr->q_id = 0;
-  p_hdr->size = size;
-
-  UNUSED(gki_alloc_free_queue);
-
-  return (void*)((uint8_t*)p_hdr + BUFFER_HDR_SIZE);
-#else
   uint8_t i;
   FREE_QUEUE_T* Q;
+  BUFFER_HDR_T* p_hdr;
   tGKI_COM_CB* p_cb = &gki_cb.com;
 
   if (size == 0) {
@@ -347,7 +319,6 @@ void* GKI_getbuf(uint16_t size) {
   GKI_enable();
 
   return (nullptr);
-#endif
 }
 
 /*******************************************************************************
@@ -367,28 +338,6 @@ void* GKI_getbuf(uint16_t size) {
 **
 *******************************************************************************/
 void* GKI_getpoolbuf(uint8_t pool_id) {
-#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-  uint16_t size = 0;
-  switch (pool_id) {
-    // NFC_NCI_POOL_ID, NFC_RW_POOL_ID and NFC_CE_POOL_ID are all redefined to
-    // GKI_POOL_ID_2.
-    case GKI_POOL_ID_2:
-      size = GKI_BUF2_SIZE;
-      break;
-
-    // LLCP_POOL_ID, GKI_MAX_BUF_SIZE_POOL_ID are redefined to GKI_POOL_ID_3.
-    case GKI_POOL_ID_3:
-      size = GKI_BUF3_SIZE;
-      break;
-
-    default:
-      LOG(ERROR) << StringPrintf("Unknown pool ID: %d", pool_id);
-      abort();
-      break;
-  }
-
-  return GKI_getbuf(size);
-#else
   FREE_QUEUE_T* Q;
   BUFFER_HDR_T* p_hdr;
   tGKI_COM_CB* p_cb = &gki_cb.com;
@@ -400,9 +349,9 @@ void* GKI_getpoolbuf(uint8_t pool_id) {
 
   Q = &p_cb->freeq[pool_id];
   if (Q->cur_cnt < Q->total) {
-    if (Q->p_first == nullptr && gki_alloc_free_queue(pool_id) != true) return nullptr;
+    if (Q->p_first == 0 && gki_alloc_free_queue(pool_id) != true) return nullptr;
 
-    if (Q->p_first == nullptr) {
+    if (Q->p_first == 0) {
       /* gki_alloc_free_queue() failed to alloc memory */
       LOG(ERROR) << StringPrintf("fail alloc free queue");
       return nullptr;
@@ -431,7 +380,6 @@ void* GKI_getpoolbuf(uint8_t pool_id) {
 
   /* try for free buffers in public pools */
   return (GKI_getbuf(p_cb->freeq[pool_id].size));
-#endif
 }
 
 /*******************************************************************************
@@ -447,26 +395,10 @@ void* GKI_getpoolbuf(uint8_t pool_id) {
 **
 *******************************************************************************/
 void GKI_freebuf(void* p_buf) {
+  FREE_QUEUE_T* Q;
   BUFFER_HDR_T* p_hdr;
 
-#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-  p_hdr = (BUFFER_HDR_T*)((uint8_t*)p_buf - BUFFER_HDR_SIZE);
-
-  if (p_hdr->status != BUF_STATUS_UNLINKED) {
-    GKI_exception(GKI_ERROR_FREEBUF_BUF_LINKED, "Freeing Linked Buf");
-    return;
-  }
-
-  if (p_hdr->q_id >= GKI_NUM_TOTAL_BUF_POOLS) {
-    GKI_exception(GKI_ERROR_FREEBUF_BAD_QID, "Bad Buf QId");
-    return;
-  }
-
-  GKI_os_free(p_hdr);
-#else
-  FREE_QUEUE_T* Q;
-
-#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == TRUE)
+#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == true)
   if (!p_buf || gki_chk_buf_damage(p_buf)) {
     GKI_exception(GKI_ERROR_BUF_CORRUPTED, "Free - Buf Corrupted");
     return;
@@ -503,7 +435,8 @@ void GKI_freebuf(void* p_buf) {
   if (Q->cur_cnt > 0) Q->cur_cnt--;
 
   GKI_enable();
-#endif
+
+  return;
 }
 
 /*******************************************************************************
@@ -520,19 +453,18 @@ void GKI_freebuf(void* p_buf) {
 uint16_t GKI_get_buf_size(void* p_buf) {
   BUFFER_HDR_T* p_hdr;
 
+
   p_hdr = (BUFFER_HDR_T*)((uint8_t*)p_buf - BUFFER_HDR_SIZE);
 
-#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-  return p_hdr->size;
-#else
-  if ((uintptr_t)p_hdr & 1) return (0);
+  if ((uintptr_t)p_hdr & 1){
+    return (0);
+  }
 
   if (p_hdr->q_id < GKI_NUM_TOTAL_BUF_POOLS) {
     return (gki_cb.com.freeq[p_hdr->q_id].size);
   }
 
   return (0);
-#endif
 }
 
 /*******************************************************************************
@@ -541,24 +473,26 @@ uint16_t GKI_get_buf_size(void* p_buf) {
 **
 ** Description      Called internally by OSS to check for buffer corruption.
 **
-** Returns          TRUE if there is a problem, else FALSE
+** Returns          true if there is a problem, else false
 **
 *******************************************************************************/
 bool gki_chk_buf_damage(void* p_buf) {
-#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == TRUE)
+#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == true)
 
   uint32_t* magic;
   magic = (uint32_t*)((uint8_t*)p_buf + GKI_get_buf_size(p_buf));
 
-  if ((uintptr_t)magic & 1) return true;
+  if ((uintptr_t)magic & 1){
+    return (true);
+  }
 
-  if (*magic == MAGIC_NO) return false;
+  if (*magic == MAGIC_NO) return (false);
 
-  return true;
+  return (true);
 
 #else
-  UNUSED(p_buf);
-  return false;
+
+  return (false);
 
 #endif
 }
@@ -584,7 +518,7 @@ void GKI_send_msg(uint8_t task_id, uint8_t mbox, void* msg) {
     return;
   }
 
-#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == TRUE)
+#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == true)
   if (gki_chk_buf_damage(msg)) {
     GKI_exception(GKI_ERROR_BUF_CORRUPTED, "Send - Buffer corrupted");
     return;
@@ -669,7 +603,7 @@ void* GKI_read_mbox(uint8_t mbox) {
 void GKI_enqueue(BUFFER_Q* p_q, void* p_buf) {
   BUFFER_HDR_T* p_hdr;
 
-#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == TRUE)
+#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == true)
   if (gki_chk_buf_damage(p_buf)) {
     GKI_exception(GKI_ERROR_BUF_CORRUPTED, "Enqueue - Buffer corrupted");
     return;
@@ -720,7 +654,7 @@ void GKI_enqueue(BUFFER_Q* p_q, void* p_buf) {
 void GKI_enqueue_head(BUFFER_Q* p_q, void* p_buf) {
   BUFFER_HDR_T* p_hdr;
 
-#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == TRUE)
+#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == true)
   if (gki_chk_buf_damage(p_buf)) {
     GKI_exception(GKI_ERROR_BUF_CORRUPTED, "Enqueue - Buffer corrupted");
     return;
@@ -904,7 +838,7 @@ void* GKI_getnext(void* p_buf) {
 **
 ** Parameters:      p_q  - (input) pointer to a queue.
 **
-** Returns          TRUE if queue is empty, else FALSE
+** Returns          true if queue is empty, else false
 **
 *******************************************************************************/
 bool GKI_queue_is_empty(BUFFER_Q* p_q) { return ((bool)(p_q->count == 0)); }
@@ -952,10 +886,9 @@ void* GKI_find_buf_start(void* p_user_area) {
 * The following functions are not needed for light stack
 *********************************************************/
 #ifndef BTU_STACK_LITE_ENABLED
-#define BTU_STACK_LITE_ENABLED FALSE
+#define BTU_STACK_LITE_ENABLED false
 #endif
-
-#if (BTU_STACK_LITE_ENABLED == FALSE)
+#if (BTU_STACK_LITE_ENABLED == false)
 
 /*******************************************************************************
 **
@@ -1105,7 +1038,7 @@ void GKI_change_buf_owner(void* p_buf, uint8_t task_id) {
   return;
 }
 
-#if (GKI_SEND_MSG_FROM_ISR == TRUE)
+#if (GKI_SEND_MSG_FROM_ISR == true)
 /*******************************************************************************
 **
 ** Function         GKI_isend_msg
@@ -1127,14 +1060,14 @@ void GKI_isend_msg(uint8_t task_id, uint8_t mbox, void* msg) {
     return;
   }
 
-#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == TRUE)
+#if (GKI_ENABLE_BUF_CORRUPTION_CHECK == true)
   if (gki_chk_buf_damage(msg)) {
     GKI_exception(GKI_ERROR_BUF_CORRUPTED, "Send - Buffer corrupted");
     return;
   }
 #endif
 
-#if (GKI_ENABLE_OWNER_CHECK == TRUE)
+#if (GKI_ENABLE_OWNER_CHECK == true)
   if (gki_chk_buf_owner(msg)) {
     GKI_exception(GKI_ERROR_NOT_BUF_OWNER, "Send by non-owner");
     return;
@@ -1155,7 +1088,7 @@ void GKI_isend_msg(uint8_t task_id, uint8_t mbox, void* msg) {
 
   p_cb->OSTaskQLast[task_id][mbox] = p_hdr;
 
-  p_hdr->p_next = NULL;
+  p_hdr->p_next = nullptr;
   p_hdr->status = BUF_STATUS_QUEUED;
   p_hdr->task_id = task_id;
 
@@ -1268,7 +1201,7 @@ void GKI_delete_pool(uint8_t pool_id) {
   return;
 }
 
-#endif /*  BTU_STACK_LITE_ENABLED == FALSE */
+#endif /*  BTU_STACK_LITE_ENABLED == false */
 
 /*******************************************************************************
 **

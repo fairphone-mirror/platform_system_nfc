@@ -15,6 +15,27 @@
  *  limitations under the License.
  *
  ******************************************************************************/
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+/******************************************************************************
+ *
+ *  The original Work has been changed by NXP Semiconductors.
+ *
+ *  Copyright (C) 2015-2019 NXP Semiconductors
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ ******************************************************************************/
+ /* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /******************************************************************************
  *
@@ -25,9 +46,9 @@
 #define NFA_DM_INT_H
 
 #include <string>
+#include "nfc_api.h" // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 #include "nfa_api.h"
 #include "nfa_sys.h"
-#include "nfc_api.h"
 
 /*****************************************************************************
 **  Constants and data types
@@ -46,6 +67,12 @@ enum {
   NFA_DM_API_DISABLE_POLLING_EVT,
   NFA_DM_API_ENABLE_LISTENING_EVT,
   NFA_DM_API_DISABLE_LISTENING_EVT,
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+  NFA_DM_API_DISABLE_PASSIVE_LISTENING_EVT,
+  NFA_DM_SET_TRANSIT_CONFIG,
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
   NFA_DM_API_PAUSE_P2P_EVT,
   NFA_DM_API_RESUME_P2P_EVT,
   NFA_DM_API_RAW_FRAME_EVT,
@@ -142,6 +169,15 @@ typedef struct {
   uint16_t rf_disc_dur_ms;
 } tNFA_DM_API_SET_RF_DISC_DUR;
 
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+/* data type for NFA_DM_SET_TRANSIT_CONFIG*/
+typedef struct {
+  NFC_HDR hdr;
+  tNFA_DM_CBACK* p_dm_cback;
+  char* transitConfig;
+} tNFA_DM_API_SET_TRANSIT_CONFIG;
+/* MODIFIED-END by zhangjie,BUG-10277814*/
+
 /* data type for NFA_DM_API_REG_NDEF_HDLR_EVT */
 #define NFA_NDEF_FLAGS_HANDLE_WHOLE_MESSAGE 0x01
 #define NFA_NDEF_FLAGS_WKT_URI 0x02
@@ -199,6 +235,11 @@ typedef union {
                                     /* NFA_DM_API_DISABLE_POLLING_EVT       */
                                     /* NFA_DM_API_START_RF_DISCOVERY_EVT    */
                                     /* NFA_DM_API_STOP_RF_DISCOVERY_EVT     */
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+  tNFA_DM_API_SET_TRANSIT_CONFIG transit_config; /* NFA_DM_SET_TRANSIT_CONFIG */
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
   tNFA_DM_API_ENABLE enable;        /* NFA_DM_API_ENABLE_EVT                */
   tNFA_DM_API_DISABLE disable;      /* NFA_DM_API_DISABLE_EVT               */
   tNFA_DM_API_SET_CONFIG setconfig; /* NFA_DM_API_SET_CONFIG_EVT            */
@@ -294,6 +335,7 @@ typedef uint8_t tNFA_DM_RF_DISC_EVT;
 /* Legacy/proprietary/non-NFC Forum protocol (e.g Shanghai transit card) */
 #define NFA_DM_DISC_MASK_P_LEGACY 0x00002000
 #define NFA_DM_DISC_MASK_PA_MIFARE 0x00004000
+#define NFA_DM_DISC_MASK_PB_T3BT 0x00008000 // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 #define NFA_DM_DISC_MASK_POLL 0x0000FFFF
 
 #define NFA_DM_DISC_MASK_LA_T1T 0x00010000
@@ -310,8 +352,12 @@ typedef uint8_t tNFA_DM_RF_DISC_EVT;
 #define NFA_DM_DISC_MASK_LFA_NFC_DEP 0x08000000
 #define NFA_DM_DISC_MASK_L_LEGACY 0x10000000
 #define NFA_DM_DISC_MASK_LISTEN 0xFFFF0000
-
 #define NFA_DM_DISC_MASK_NFC_DEP 0x0C481848
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+#define NFA_DM_DISC_MASK_ACTIVE_LISTEN 0xFF00FFFF
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 typedef uint32_t tNFA_DM_DISC_TECH_PROTO_MASK;
 
@@ -343,7 +389,7 @@ typedef uint16_t tNFA_DM_DISC_FLAGS;
 
 /* DM Discovery control block */
 typedef struct {
-  bool in_use;                       /* TRUE if used          */
+  bool in_use;                       /* true if used          */
   tNFA_DISCOVER_CBACK* p_disc_cback; /* discovery callback    */
 
   tNFA_DM_DISC_FLAGS disc_flags; /* specific action flags */
@@ -402,11 +448,10 @@ typedef struct {
   TIMER_LIST_ENT tle; /* timer for waiting deactivation NTF               */
   TIMER_LIST_ENT kovio_tle; /* timer for Kovio bar code tag presence check */
 
-  bool deact_pending; /* TRUE if deactivate while checking presence       */
-  bool deact_notify_pending; /* TRUE if notify DEACTIVATED EVT while Stop rf
+  bool deact_pending; /* true if deactivate while checking presence       */
+  bool deact_notify_pending; /* true if notify DEACTIVATED EVT while Stop rf
                                 discovery*/
   tNFA_DEACTIVATE_TYPE pending_deact_type; /* pending deactivate type */
-
 } tNFA_DM_DISC_CB;
 
 /* NDEF Type Handler Definitions */
@@ -445,6 +490,12 @@ typedef struct {
 #define NFA_DM_FLAGS_P2P_PAUSED 0x00002000
 /* Power Off Sleep                                                      */
 #define NFA_DM_FLAGS_POWER_OFF_SLEEP 0x00008000
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+/* NFA_DisablePassiveListening() is called and engaged                  */
+#define NFA_DM_FLAGS_PASSIVE_LISTEN_DISABLED 0x00010000
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 /* stored parameters */
 typedef struct {
   uint8_t total_duration[NCI_PARAM_LEN_TOTAL_DURATION];
@@ -491,7 +542,7 @@ typedef struct {
 
 /*
 **  NFA_NDEF CHO callback
-**  It returns TRUE if NDEF is handled by connection handover module.
+**  It returns true if NDEF is handled by connection handover module. // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 */
 typedef bool(tNFA_NDEF_CHO_CBACK)(uint32_t ndef_len, uint8_t* p_ndef_data);
 
@@ -501,6 +552,13 @@ typedef struct {
   tNFA_DM_CBACK* p_dm_cback; /* NFA DM callback */
   TIMER_LIST_ENT tle;
 
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+  bool presence_check_deact_pending; /* true if deactivate while checking
+                                        presence */
+  tNFA_DEACTIVATE_TYPE presence_check_deact_type; /* deactivate type */
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
   /* NFC link connection management */
   tNFA_CONN_CBACK* p_conn_cback;  /* callback for connection events       */
   tNFA_TECHNOLOGY_MASK poll_mask; /* technologies being polled            */
@@ -544,11 +602,17 @@ typedef struct {
   uint8_t deactivate_cmd_retry_count; /*number of times the deactivation cmd
                                          sent in case of error scenerio */
 
-  uint8_t power_state; /* current screen/power  state */
-  uint32_t eDtaMode;   /* To enable the DTA type modes. */
+  /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+  uint32_t eDtaMode;        /* For enable the DTA type modes. */
   uint8_t pending_power_state; /* pending screen state change received in
                                   LISTEN_ACTIVE state which needs to be applied
                                   after current transaction is completed*/
+#if (NXP_EXTNS == TRUE)
+  uint8_t selected_uicc_id; /* Current selected UICC ID */
+  bool isFieldDetectEnabled; /*Field Detect Enable status*/
+#endif
+  uint8_t power_state;    /* current screen/power  state */
+  /* MODIFIED-END by zhangjie,BUG-10277814*/
 } tNFA_DM_CB;
 
 /* Internal function prototypes */
@@ -592,18 +656,27 @@ extern tNFA_DM_CB nfa_dm_cb;
 
 void nfa_dm_init(void);
 void nfa_p2p_init(void);
-#if (NFA_SNEP_INCLUDED == TRUE)
+
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NFA_SNEP_INCLUDED == true)
 void nfa_snep_init(bool is_dta_mode);
 #else
 #define nfa_snep_init(is_dta_mode)
 #endif
 
-#if (NFC_NFCEE_INCLUDED == TRUE)
+#if (NFC_NFCEE_INCLUDED == true)
 void nfa_ee_init(void);
 void nfa_hci_init(void);
+#if (NXP_EXTNS == TRUE)
+void nfa_scr_init(void);
+#endif
 #else
 #define nfa_ee_init()
 #define nfa_hci_init()
+#if (NXP_EXTNS == TRUE)
+#define nfa_scr_init()
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 #endif
 
 /* Action function prototypes */
@@ -617,6 +690,12 @@ bool nfa_dm_act_enable_polling(tNFA_DM_MSG* p_data);
 bool nfa_dm_act_disable_polling(tNFA_DM_MSG* p_data);
 bool nfa_dm_act_enable_listening(tNFA_DM_MSG* p_data);
 bool nfa_dm_act_disable_listening(tNFA_DM_MSG* p_data);
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+bool nfa_dm_act_disable_passive_listening(tNFA_DM_MSG* p_data);
+bool nfa_dm_set_transit_config(tNFA_DM_MSG* p_data);
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 bool nfa_dm_act_pause_p2p(tNFA_DM_MSG* p_data);
 bool nfa_dm_act_resume_p2p(tNFA_DM_MSG* p_data);
 bool nfa_dm_act_send_raw_frame(tNFA_DM_MSG* p_data);
@@ -633,9 +712,13 @@ bool nfa_dm_ndef_dereg_hdlr(tNFA_DM_MSG* p_data);
 
 bool nfa_dm_act_reg_vsc(tNFA_DM_MSG* p_data);
 bool nfa_dm_act_send_vsc(tNFA_DM_MSG* p_data);
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+void nfa_dm_p2p_prio_logic_disable();
 uint16_t nfa_dm_act_get_rf_disc_duration();
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 bool nfa_dm_act_disable_timeout(tNFA_DM_MSG* p_data);
-
 bool nfa_dm_set_power_sub_state(tNFA_DM_MSG* p_data);
 
 void nfa_dm_proc_nfcc_power_mode(uint8_t nfcc_power_mode);
@@ -673,12 +756,19 @@ tNFC_STATUS nfa_dm_disc_sleep_wakeup(void);
 tNFC_STATUS nfa_dm_disc_start_kovio_presence_check(void);
 bool nfa_dm_is_raw_frame_session(void);
 bool nfa_dm_is_p2p_paused(void);
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+void nfa_dm_p2p_prio_logic_cleanup(void);
+void nfa_dm_deact_ntf_timeout();
 
-#if (NFC_NFCEE_INCLUDED == FALSE)
+#if (NFC_NFCEE_INCLUDED == false)
 #define nfa_ee_get_tech_route(ps, ha) \
   memset(ha, NFC_DH_ID, NFA_DM_MAX_TECH_ROUTE);
 #endif
 
 std::string nfa_dm_nfc_revt_2_str(tNFC_RESPONSE_EVT event);
 
+#if (NXP_EXTNS == TRUE)
+tNFC_STATUS nfc_ncif_reset_nfcc();
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 #endif /* NFA_DM_INT_H */

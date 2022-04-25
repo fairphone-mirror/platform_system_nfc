@@ -15,6 +15,27 @@
  *  limitations under the License.
  *
  ******************************************************************************/
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+/******************************************************************************
+ *
+ *  The original Work has been changed by NXP Semiconductors.
+ *
+ *  Copyright (C) 2015-2019 NXP Semiconductors
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ ******************************************************************************/
+ /* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /******************************************************************************
  *
@@ -23,9 +44,9 @@
  ******************************************************************************/
 #ifndef NFA_EE_INT_H
 #define NFA_EE_INT_H
+#include "nfc_api.h" // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 #include "nfa_ee_api.h"
 #include "nfa_sys.h"
-#include "nfc_api.h"
 
 /*****************************************************************************
 **  Constants and data types
@@ -41,6 +62,7 @@
 #ifndef NFA_EE_AID_CFG_TAG_NAME
 /* AID                             */
 #define NFA_EE_AID_CFG_TAG_NAME 0x4F
+
 #endif
 
 /* NFA EE events */
@@ -66,6 +88,13 @@ enum {
   NFA_EE_NCI_DISC_RSP_EVT,
   NFA_EE_NCI_DISC_NTF_EVT,
   NFA_EE_NCI_MODE_SET_RSP_EVT,
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+  NFA_EE_NCI_MODE_SET_INFO,
+  NFA_EE_NCI_PWR_LNK_CTRL_SET_EVT,
+  NFA_EE_NCI_PWR_LNK_CTRL_RSP_EVT,
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
   NFA_EE_NCI_CONN_EVT,
   NFA_EE_NCI_DATA_EVT,
   NFA_EE_NCI_ACTION_NTF_EVT,
@@ -76,8 +105,11 @@ enum {
   NFA_EE_DISCV_TIMEOUT_EVT,
   NFA_EE_CFG_TO_NFCC_EVT,
   NFA_EE_NCI_NFCEE_STATUS_NTF_EVT,
+  /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+  NFA_EE_API_ADD_APDU_EVT,
+  NFA_EE_API_REMOVE_APDU_EVT,
+  /* MODIFIED-END by zhangjie,BUG-10277814*/
   NFA_EE_MAX_EVT
-
 };
 
 typedef uint16_t tNFA_EE_INT_EVT;
@@ -102,16 +134,83 @@ enum {
   NFA_EE_CONN_ST_NONE, /* not connected */
   NFA_EE_CONN_ST_WAIT, /* connection is initiated; waiting for ack */
   NFA_EE_CONN_ST_CONN, /* connected; can send/receive data */
-  NFA_EE_CONN_ST_DISC  /* disconnecting; waiting for ack */
+  NFA_EE_CONN_ST_DISC /* disconnecting; waiting for ack */
 };
 typedef uint8_t tNFA_EE_CONN_ST;
+#if (NXP_EXTNS == TRUE)
+#define NFA_EE_ROUT_BUF_SIZE 720
+#define NFA_EE_ROUT_BUF_SIZE_STAT 200
+#else
+#define NFA_EE_ROUT_BUF_SIZE 540
+#endif
 
-#define NFA_EE_MAX_AID_CFG_LEN (510)
-// Technology A/B/F reserved: 5*3 = 15
-// Protocol ISODEP/NFCDEP/T3T reserved: 5*3 = 15
-// Extends (APDU pattern/SC)reserved: 30
-#define NFA_EE_MAX_PROTO_TECH_EXT_ROUTE_LEN 60
+#define NFA_EE_ROUT_MAX_TLV_SIZE 0xFD
 
+#if (NXP_EXTNS == TRUE)
+#define NFA_EE_NUM_PROTO 6
+#else
+#define NFA_EE_NUM_PROTO 5
+#endif
+
+#define NFA_EE_NUM_TECH 3
+#if (NXP_EXTNS == TRUE)
+#define NFA_UICC_ID 0x02
+
+#define NFA_ESE_ID 0xC0
+#define NFA_EE_PROTO_ROUTE_ENTRY_SIZE 5
+#define NFA_EE_TECH_ROUTE_ENTRY_SIZE 5
+#define NFA_EE_BUFFER_FUTURE_EXT_NCI_1_0 15
+#define NFA_EE_BUFFER_FUTURE_EXT_NCI_2_0 10
+#define DEFAULT_SYS_CODE_ROUTE_SIZE_NCI_2_0 6
+
+/**
+ * Max Routing Table Size = M
+ * After allocating size for Technology based routing and Protocol based
+ *routing,
+ * the remaining size can be used for AID based routing
+ *
+ * Size for 1 Technology route entry = 5 bytes (includes Type(1 byte),
+ * Length (1 byte), Value (3 bytes - Power state, Tech Type, Location)
+ * TOTAL TECH ROUTE SIZE = 5 * 3  = 15 (For Tech A, B, F)
+ *
+ * Size for 1 Protocol route entry = 5 bytes (includes Type(1 byte),
+ * Length (1 byte), Value (3 bytes - Power state, Tech Type, Location)
+ * TOTAL PROTOCOL ROUTE SIZE NCI_1.0 = 5 * 6 = 30 (Protocols ISO-DEP, NFC-DEP,
+ * ISO-7816, T1T, T2T, T3T)
+ *
+ * In NCI2.0 Protocol 7816 routing is replaced with empty AID,
+ * TOTAL PROTOCOL ROUTE SIZE NCI_2.0 = 5 * 5 = 25 (Protocols ISO-DEP, NFC-DEP,
+ * T1T, T2T, T3T)
+ * size for Empty AID is considered to be handled dynamically during AID
+ *registration
+ *
+ * DEFAULT_SYS_CODE_ROUTE_SIZE_NCI_2.0 = 6
+ *
+ * BUFFER for future extensions NCI1.0 = 15
+ * BUFFER for future extensions NCI2.0 = 10
+ *
+ * TOTAL SIZE FOR AID NCI1.0 = M - 15 - 30 - 15     = M-60
+ * TOTAL SIZE FOR AID NCI2.0 = M - 15 - 25 - 6 - 10 = M-56
+ *
+ */
+#define NFA_EE_TOTAL_TECH_ROUTE_SIZE \
+  (NFA_EE_TECH_ROUTE_ENTRY_SIZE * NFA_EE_NUM_TECH)
+#define NFA_EE_TOTAL_PROTO_ROUTE_SIZE_NCI_1_0 \
+  (NFA_EE_PROTO_ROUTE_ENTRY_SIZE * NFA_EE_NUM_PROTO)
+#define NFA_EE_TOTAL_PROTO_ROUTE_SIZE_NCI_2_0 \
+  (NFA_EE_PROTO_ROUTE_ENTRY_SIZE * (NFA_EE_NUM_PROTO - 1))
+
+#define NFA_EE_TOTAL_PROTO_TECH_FUTURE_EXT_ROUTE_SIZE_NCI_1_0             \
+  (NFA_EE_TOTAL_TECH_ROUTE_SIZE + NFA_EE_TOTAL_PROTO_ROUTE_SIZE_NCI_1_0 + \
+   NFA_EE_BUFFER_FUTURE_EXT_NCI_1_0)
+#define NFA_EE_TOTAL_PROTO_TECH_FUTURE_EXT_ROUTE_SIZE_NCI_2_0             \
+  (NFA_EE_TOTAL_TECH_ROUTE_SIZE + NFA_EE_TOTAL_PROTO_ROUTE_SIZE_NCI_2_0 + \
+   NFA_EE_BUFFER_FUTURE_EXT_NCI_2_0 + DEFAULT_SYS_CODE_ROUTE_SIZE_NCI_2_0)
+
+#define NFA_EE_MAX_AID_CFG_LEN_STAT (160)
+#endif
+#define NFA_EE_TOTAL_APDU_PATTERN_SIZE 250
+#define NFA_EE_APDU_ROUTE_MASK 8 /* APDU route location mask*/
 #define NFA_EE_SYSTEM_CODE_LEN 02
 #define NFA_EE_SYSTEM_CODE_TLV_SIZE 06
 #define NFA_EE_MAX_SYSTEM_CODE_ENTRIES 10
@@ -140,11 +239,16 @@ typedef uint8_t tNFA_EE_CONN_ST;
 #define NFA_EE_ECB_FLAGS_DISC_REQ 0x40
 /* DISC_REQ N reported before DISC N  */
 #define NFA_EE_ECB_FLAGS_ORDER 0x80
-typedef uint8_t tNFA_EE_ECB_FLAGS;
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+/* APDU routing changed                */
+#define NFA_EE_ECB_FLAGS_APDU 0x0100
+typedef uint16_t tNFA_EE_ECB_FLAGS;
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /* part of tNFA_EE_STATUS; for internal use only  */
 /* waiting for restore to full power mode to complete */
 #define NFA_EE_STATUS_RESTORING 0x20
+
 /* this bit is in ee_status for internal use only */
 #define NFA_EE_STATUS_INT_MASK 0x20
 
@@ -161,39 +265,68 @@ typedef struct {
   tNFA_TECHNOLOGY_MASK
       tech_screen_off; /* default routing - technologies screen_off*/
   tNFA_TECHNOLOGY_MASK
-      tech_screen_off_lock; /* default routing - technologies screen_off_lock*/
+      /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+      tech_screen_off_lock; /* default routing - technologies screen_off*/
   tNFA_PROTOCOL_MASK
       proto_switch_on; /* default routing - protocols switch_on     */
   tNFA_PROTOCOL_MASK
       proto_switch_off; /* default routing - protocols switch_off    */
   tNFA_PROTOCOL_MASK
-      proto_battery_off;     /* default routing - protocols battery_off   */
+      proto_battery_off; /* default routing - protocols battery_off   */
   tNFA_PROTOCOL_MASK
       proto_screen_lock; /* default routing - protocols screen_lock    */
   tNFA_PROTOCOL_MASK
       proto_screen_off; /* default routing - protocols screen_off  */
   tNFA_PROTOCOL_MASK
-      proto_screen_off_lock; /* default routing - protocols screen_off_lock  */
+      proto_screen_off_lock; /* default routing - protocols screen_off  */
   tNFA_EE_CONN_ST conn_st;   /* connection status */
   uint8_t conn_id;           /* connection id */
   tNFA_EE_CBACK* p_ee_cback; /* the callback function */
-
-  /* Each AID entry has an ssociated aid_len, aid_pwr_cfg, aid_rt_info.
-   * aid_cfg[] contains AID and maybe some other VS information in TLV format
-   * The first T is always NFA_EE_AID_CFG_TAG_NAME, the L is the actual AID
-   * length
-   * the aid_len is the total length of all the TLVs associated with this AID
-   * entry
-   */
+/* Each APDU entry has an associated apdu_pwr_cfg ,apdu_rt_info ,apdu_len
+ * apdu_cfg[] contains APDU and APDU mask and maybe some other VS information in TLV format
+ * The first T is always NFA_EE_APDU_CFG_TAG_NAME, the L is the actual APDU length and mask length
+ * the apdu_len is the total length of all the TLVs associated with this AID
+ * entry
+ */
+  uint8_t apdu_len[NFA_EE_MAX_APDU_PATTERN_ENTRIES]; /* the actual lengths in apdu_cfg */
+  uint8_t apdu_pwr_cfg[NFA_EE_MAX_APDU_PATTERN_ENTRIES]; /* power configuration of this APDU Pattern entry */
+  uint8_t apdu_rt_info[NFA_EE_MAX_APDU_PATTERN_ENTRIES]; /* route/vs info for this APDU PATTERN entry */
+  uint8_t apdu_rt_loc[NFA_EE_MAX_APDU_PATTERN_ENTRIES];/* route location info for this APDU Pattern entry */
+  uint8_t apdu_cfg[NFA_EE_TOTAL_APDU_PATTERN_SIZE];     /* routing entries based on APDU PATTERN */
+  uint8_t apdu_pattern_entries;   /* The number of APDU PATTERN entries in aid_cfg */
+/* Each AID entry has an ssociated aid_len, aid_pwr_cfg, aid_rt_info.
+ * aid_cfg[] contains AID and maybe some other VS information in TLV format
+ * The first T is always NFA_EE_AID_CFG_TAG_NAME, the L is the actual AID length
+ * the aid_len is the total length of all the TLVs associated with this AID
+ * entry
+ */
+#if (NXP_EXTNS == TRUE)
   uint8_t* aid_len;     /* the actual lengths in aid_cfg */
-  uint8_t* aid_pwr_cfg; /* power configuration of this
-                                                  AID entry */
-  uint8_t* aid_rt_info; /* route/vs info for this AID
-                                                  entry */
+  uint8_t* aid_pwr_cfg; /* power configuration of this AID entry */
+  uint8_t* aid_rt_info; /* route/vs info for this AID entry */
+  uint8_t* aid_rt_loc;  /* route location info for this AID entry */
   uint8_t* aid_cfg;     /* routing entries based on AID */
-  uint8_t* aid_info;    /* Aid Info Prefix/Suffix/Exact */
-
-  uint8_t aid_entries;   /* The number of AID entries in aid_cfg */
+  uint8_t* aid_info;    /* AID info prefix/subset routing */
+  uint8_t aid_rt_loc_stat[NFA_EE_MAX_AID_ENTRIES]; /* route location info for this
+                                                    AID entry */
+  uint8_t aid_len_stat[NFA_EE_MAX_AID_ENTRIES]; /* the actual lengths in aid_cfg */
+  uint8_t aid_pwr_cfg_stat[NFA_EE_MAX_AID_ENTRIES]; /* power configuration of this
+                                                     AID entry */
+  uint8_t aid_rt_info_stat[NFA_EE_MAX_AID_ENTRIES]; /* route/vs info for this AID
+                                                     entry */
+  uint8_t aid_cfg_stat
+      [NFA_EE_MAX_AID_CFG_LEN_STAT]; /* routing entries based on AID */
+#endif
+  /*System Code Based Routing Variables*/
+  uint8_t sys_code_cfg[NFA_EE_MAX_SYSTEM_CODE_ENTRIES * NFA_EE_SYSTEM_CODE_LEN];
+  uint8_t sys_code_pwr_cfg[NFA_EE_MAX_SYSTEM_CODE_ENTRIES];
+  uint8_t sys_code_rt_loc[NFA_EE_MAX_SYSTEM_CODE_ENTRIES];
+  uint8_t sys_code_rt_loc_vs_info[NFA_EE_MAX_SYSTEM_CODE_ENTRIES];
+  /* The number of SC entries in sys_code_cfg buffer*/
+  uint8_t sys_code_cfg_entries;
+  uint16_t size_sys_code; /* The size for system code routing */
+  uint8_t aid_entries;
+  /* MODIFIED-END by zhangjie,BUG-10277814*/
   uint8_t nfcee_id;      /* ID for this NFCEE */
   uint8_t ee_status;     /* The NFCEE status */
   uint8_t ee_old_status; /* The NFCEE status before going to low power mode */
@@ -202,7 +335,7 @@ typedef struct {
   tNFA_EE_TLV ee_tlv[NFC_MAX_EE_TLVS];    /* the TLV */
   uint8_t num_interface;                  /* number of Target interface */
   uint8_t num_tlvs;                       /* number of TLVs */
-  uint8_t ee_power_supply_status;         /* power supply of NFCEE*/
+  uint8_t ee_power_supply_status; /* power supply of NFCEE*/
   tNFA_EE_ECB_FLAGS ecb_flags;            /* the flags of this control block */
   tNFA_EE_INTERFACE use_interface; /* NFCEE interface used for the connection */
   tNFA_NFC_PROTOCOL la_protocol;   /* Listen A protocol    */
@@ -212,14 +345,15 @@ typedef struct {
   uint8_t size_mask_proto;         /* the size for protocol routing */
   uint8_t size_mask_tech;          /* the size for technology routing */
   uint16_t size_aid; /* the size for aid routing */
-  /*System Code Based Routing Variables*/
-  uint8_t sys_code_cfg[NFA_EE_MAX_SYSTEM_CODE_ENTRIES * NFA_EE_SYSTEM_CODE_LEN];
-  uint8_t sys_code_pwr_cfg[NFA_EE_MAX_SYSTEM_CODE_ENTRIES];
-  uint8_t sys_code_rt_loc[NFA_EE_MAX_SYSTEM_CODE_ENTRIES];
-  uint8_t sys_code_rt_loc_vs_info[NFA_EE_MAX_SYSTEM_CODE_ENTRIES];
-  /* The number of SC entries in sys_code_cfg buffer*/
-  uint8_t sys_code_cfg_entries;
-  uint16_t size_sys_code; /* The size for system code routing */
+  /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+  uint16_t size_apdu;/* the size for apdu routing */
+#if (NXP_EXTNS == TRUE)
+  tNFA_NFC_PROTOCOL pa_protocol; /* Passive poll A SWP Reader   */
+  tNFA_NFC_PROTOCOL pb_protocol; /* Passive poll B SWP Reader   */
+  uint8_t ee_req_op;             /* add or remove req ntf*/
+  bool t4tNdefFromNfcc;
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 } tNFA_EE_ECB;
 
 /* data type for NFA_EE_API_DISCOVER_EVT */
@@ -247,6 +381,15 @@ typedef struct {
   uint8_t nfcee_id;
   uint8_t mode;
 } tNFA_EE_API_MODE_SET;
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+/* data type for NFA_EE_API_POWER_LINK_EVT */
+typedef struct {
+  NFC_HDR hdr;
+  uint8_t nfcee_id;
+  uint8_t cfg_value;
+  tNFC_INTF_REQ_SRC reqSrc;
+} tNFA_EE_API_POWER_LINK_EVT;
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /* data type for NFA_EE_API_SET_TECH_CFG_EVT */
 typedef struct {
@@ -292,6 +435,27 @@ typedef struct {
   uint8_t* p_aid;
 } tNFA_EE_API_REMOVE_AID;
 
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+/* data type for NFA_EE_API_ADD_APDU_EVT */
+typedef struct {
+  NFC_HDR hdr;
+  tNFA_EE_ECB* p_cb;
+  uint8_t nfcee_id;
+  uint8_t* p_apdu;
+  uint8_t apdu_len;
+  uint8_t* p_mask;
+  uint8_t mask_len;
+  tNFA_EE_PWR_STATE power_state;
+} tNFA_EE_API_ADD_APDU;
+
+/* data type for NFA_EE_API_REMOVE_APDU_EVT */
+typedef struct {
+  NFC_HDR hdr;
+  uint8_t apdu_len;
+  uint8_t* p_apdu;
+} tNFA_EE_API_REMOVE_APDU;
+/* MODIFIED-END by zhangjie,BUG-10277814*/
+
 /* data type for NFA_EE_API_ADD_SYSCODE_EVT */
 typedef struct {
   NFC_HDR hdr;
@@ -335,7 +499,7 @@ typedef struct {
   uint8_t nfcee_id;
 } tNFA_EE_API_DISCONNECT;
 
-/* common data type for internal events with nfa_ee_use_cfg_cb[] as TRUE */
+/* common data type for internal events with nfa_ee_use_cfg_cb[] as true */
 typedef struct {
   NFC_HDR hdr;
   tNFA_EE_ECB* p_cb;
@@ -359,6 +523,21 @@ typedef struct {
   NFC_HDR hdr;
   tNFC_NFCEE_MODE_SET_REVT* p_data;
 } tNFA_EE_NCI_MODE_SET;
+
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+typedef struct {
+  NFC_HDR hdr;
+  tNFC_NFCEE_MODE_SET_INFO* p_data;
+} tNFA_EE_NCI_SET_MODE_INFO;
+
+/* data type for NFA_EE_NCI_MODE_SET_RSP_EVT */
+typedef struct {
+  NFC_HDR hdr;
+  tNFC_NFCEE_EE_PWR_LNK_REVT* p_data;
+} tNFA_EE_NCI_PWR_LNK_CTRL;
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /* data type for NFA_EE_NCI_WAIT_RSP_EVT */
 typedef struct {
@@ -409,6 +588,10 @@ typedef union {
   tNFA_EE_API_REMOVE_AID rm_aid;
   tNFA_EE_API_ADD_SYSCODE add_syscode;
   tNFA_EE_API_REMOVE_SYSCODE rm_syscode;
+  /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+  tNFA_EE_API_ADD_APDU add_apdu;
+  tNFA_EE_API_REMOVE_APDU rm_apdu;
+  /* MODIFIED-END by zhangjie,BUG-10277814*/
   tNFA_EE_API_LMRT_SIZE lmrt_size;
   tNFA_EE_API_CONNECT connect;
   tNFA_EE_API_SEND_DATA send_data;
@@ -416,6 +599,13 @@ typedef union {
   tNFA_EE_NCI_DISC_RSP disc_rsp;
   tNFA_EE_NCI_DISC_NTF disc_ntf;
   tNFA_EE_NCI_MODE_SET mode_set_rsp;
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+  tNFA_EE_NCI_SET_MODE_INFO mode_set_info;
+  tNFA_EE_API_POWER_LINK_EVT pwr_lnk_ctrl_set;
+  tNFA_EE_NCI_PWR_LNK_CTRL pwr_lnk_ctrl_rsp;
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
   tNFA_EE_NCI_WAIT_RSP wait_rsp;
   tNFA_EE_NCI_CONN conn;
   tNFA_EE_NCI_ACTION act;
@@ -455,6 +645,15 @@ typedef uint8_t tNFA_EE_WAIT;
 #define NFA_EE_FLAG_NOTIFY_HCI 0x02
 /* set this bit when gracefully disable with outstanding NCI connections */
 #define NFA_EE_FLAG_WAIT_DISCONN 0x04
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+/* set this bit when NFC-DEP is configured in the routing table */
+#define NFA_EE_FLAG_CFG_NFC_DEP 0x05
+#endif
+#if(NXP_EXTNS == TRUE)
+#define NFA_EE_HCI_CONN_CLOSE  0x8
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 typedef uint8_t tNFA_EE_FLAGS;
 
 /* NFCEE DISCOVER in progress       */
@@ -469,9 +668,20 @@ typedef uint8_t tNFA_EE_FLAGS;
 #define NFA_EE_RECOVERY_INIT 0x04
 /* update ee config during EE_RECOVERY */
 #define NFA_EE_RECOVERY_REDISCOVERED 0x05
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+/* received NFCEE_MODE_SET NTF  */
+#define NFA_EE_MODE_SET_NTF 0x06
+#endif
+
 typedef uint8_t tNFA_EE_DISC_STS;
 
 typedef void(tNFA_EE_ENABLE_DONE_CBACK)(tNFA_EE_DISC_STS status);
+
+#if (NXP_EXTNS == TRUE)
+typedef void(tNFA_EE_CLEAR_ALL_PIPES_CBACK)(uint8_t source_host);
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /* NFA EE Management control block */
 typedef struct {
@@ -481,21 +691,30 @@ typedef struct {
   tNFA_EE_CBACK* p_ee_cback[NFA_EE_MAX_CBACKS]; /* to report EE events       */
   tNFA_EE_CBACK* p_ee_disc_cback; /* to report EE discovery result    */
   tNFA_EE_ENABLE_DONE_CBACK*
-      p_enable_cback;          /* callback to notify on enable done*/
-  tNFA_EE_EM_STATE em_state;   /* NFA-EE state initialized or not  */
-  uint8_t wait_rsp;            /* num of NCI rsp expected (update) */
-  uint8_t num_ee_expecting;    /* number of ee_info still expecting*/
-  uint8_t cur_ee;              /* the number of ee_info in cb      */
-  uint8_t ee_cfged;            /* the bit mask of configured ECBs  */
-  uint8_t ee_cfg_sts;          /* configuration status             */
-  tNFA_EE_WAIT ee_wait_evt;    /* Pending event(s) to be reported  */
-  tNFA_EE_FLAGS ee_flags;      /* flags                            */
+      /* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+      p_enable_cback; /* callback to notify on enable done*/
+#if (NXP_EXTNS == TRUE)
+  tNFA_EE_CLEAR_ALL_PIPES_CBACK*
+      p_clear_all_pipes_cback; /* callback to notify UICC CAP */
+#endif
+  tNFA_EE_EM_STATE em_state; /* NFA-EE state initialized or not  */
+  uint8_t wait_rsp;          /* num of NCI rsp expected (update) */
+  uint8_t num_ee_expecting;  /* number of ee_info still expecting*/
+  uint8_t cur_ee;            /* the number of ee_info in cb      */
+  uint8_t ee_cfged;          /* the bit mask of configured ECBs  */
+  uint8_t ee_cfg_sts;        /* configuration status             */
+  tNFA_EE_WAIT ee_wait_evt;  /* Pending event(s) to be reported  */
+  tNFA_EE_FLAGS ee_flags;    /* flags                            */
+  uint8_t nfcee_id;
+  uint8_t mode;
   uint8_t route_block_control; /* controls route block feature   */
-  bool isDiscoveryStopped;     /* discovery status                  */
+  bool isDiscoveryStopped;     /* discovery status               */
 } tNFA_EE_CB;
 
 /* Order of Routing entries in Routing Table */
 #define NCI_ROUTE_ORDER_AID 0x01        /* AID routing order */
+#define NCI_ROUTE_ORDER_PATTERN 0x02    /* Pattern routing order*/
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 #define NCI_ROUTE_ORDER_SYS_CODE 0x03   /* System Code routing order*/
 #define NCI_ROUTE_ORDER_PROTOCOL 0x04   /* Protocol routing order*/
 #define NCI_ROUTE_ORDER_TECHNOLOGY 0x05 /* Technology routing order*/
@@ -505,7 +724,13 @@ typedef struct {
 *****************************************************************************/
 
 /* NFA EE control block */
+
 extern tNFA_EE_CB nfa_ee_cb;
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NXP_EXTNS == TRUE)
+extern bool gNfaProvisionMode;
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 
 /*****************************************************************************
 **  External functions
@@ -517,12 +742,23 @@ void nfa_ee_sys_disable(void);
 /* event handler function type */
 bool nfa_ee_evt_hdlr(NFC_HDR* p_msg);
 void nfa_ee_proc_nfcc_power_mode(uint8_t nfcc_power_mode);
-#if (NFC_NFCEE_INCLUDED == TRUE)
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+#if (NFC_NFCEE_INCLUDED == true)
 void nfa_ee_get_tech_route(uint8_t power_state, uint8_t* p_handles);
 #endif
 void nfa_ee_proc_evt(tNFC_RESPONSE_EVT event, void* p_data);
 tNFA_EE_ECB* nfa_ee_find_ecb(uint8_t nfcee_id);
 tNFA_EE_ECB* nfa_ee_find_ecb_by_conn_id(uint8_t conn_id);
+#if (NXP_EXTNS == TRUE)
+uint16_t nfa_ee_lmrt_size();
+uint8_t nfa_ee_get_supported_tech_list(uint8_t nfcee_id);
+bool nfa_ee_nfeeid_active(uint8_t nfee_id);
+uint8_t NFA_check_p61_CL_Activated();
+uint16_t nfa_ee_find_max_aid_config_length();
+uint16_t nfa_ee_api_get_max_aid_config_length();
+extern uint8_t nfa_ee_connectionClosed();
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 uint8_t nfa_ee_ecb_to_mask(tNFA_EE_ECB* p_cb);
 void nfa_ee_restore_one_ecb(tNFA_EE_ECB* p_cb);
 bool nfa_ee_is_active(tNFA_HANDLE nfcee_id);
@@ -532,6 +768,7 @@ void nfa_ee_api_discover(tNFA_EE_MSG* p_data);
 void nfa_ee_api_register(tNFA_EE_MSG* p_data);
 void nfa_ee_api_deregister(tNFA_EE_MSG* p_data);
 void nfa_ee_api_mode_set(tNFA_EE_MSG* p_data);
+void nfa_ee_api_power_link_set(tNFA_EE_MSG* p_data); // MODIFIED by zhangjie, 2020-12-14,BUG-10277814
 void nfa_ee_api_set_tech_cfg(tNFA_EE_MSG* p_data);
 void nfa_ee_api_clear_tech_cfg(tNFA_EE_MSG* p_data);
 void nfa_ee_api_set_proto_cfg(tNFA_EE_MSG* p_data);
@@ -550,6 +787,17 @@ void nfa_ee_nci_disc_rsp(tNFA_EE_MSG* p_data);
 void nfa_ee_nci_disc_ntf(tNFA_EE_MSG* p_data);
 void nfa_ee_nci_mode_set_rsp(tNFA_EE_MSG* p_data);
 void nfa_ee_nci_nfcee_status_ntf(tNFA_EE_MSG* p_data);
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+tNFA_STATUS nfa_ee_get_num_nfcee_configured(tNFA_VSC_CBACK* p_cback);
+ void nfa_ee_read_num_nfcee_config_cb(uint8_t event, uint16_t param_len,
+         uint8_t* p_param);
+#if (NXP_EXTNS == TRUE)
+extern void nfa_hci_conn_cback(uint8_t conn_id, tNFC_CONN_EVT event,
+                               tNFC_CONN* p_data);
+void nfa_ee_nci_set_mode_info(tNFA_EE_MSG* p_data);
+void nfa_ee_nci_pwr_link_ctrl_rsp(tNFA_EE_MSG* p_data);
+#endif
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 void nfa_ee_nci_wait_rsp(tNFA_EE_MSG* p_data);
 void nfa_ee_nci_conn(tNFA_EE_MSG* p_data);
 void nfa_ee_nci_action_ntf(tNFA_EE_MSG* p_data);
@@ -568,10 +816,13 @@ int nfa_ee_find_total_aid_len(tNFA_EE_ECB* p_cb, int start_entry);
 void nfa_ee_start_timer(void);
 void nfa_ee_reg_cback_enable_done(tNFA_EE_ENABLE_DONE_CBACK* p_cback);
 void nfa_ee_report_update_evt(void);
-
+/* MODIFIED-BEGIN by zhangjie, 2020-12-14,BUG-10277814*/
+void find_and_resolve_tech_conflict();
 extern void nfa_ee_proc_hci_info_cback(void);
 void nfa_ee_check_disable(void);
 bool nfa_ee_restore_ntf_done(void);
 void nfa_ee_check_restore_complete(void);
-int nfa_ee_find_max_aid_cfg_len(void);
+void nfa_ee_api_add_apdu(tNFA_EE_MSG* p_data);
+void nfa_ee_api_remove_apdu(tNFA_EE_MSG* p_data);
+/* MODIFIED-END by zhangjie,BUG-10277814*/
 #endif /* NFA_P2P_INT_H */
